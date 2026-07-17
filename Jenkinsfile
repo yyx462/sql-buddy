@@ -33,7 +33,7 @@ pipeline {
     agent {
         node {
             label 'web01'
-            customWorkspace '/data/www/REDACTED-JOB'
+            customWorkspace '/data/www/algo_review'
         }
     }
 
