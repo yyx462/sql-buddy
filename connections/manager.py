@@ -8,13 +8,16 @@ generation bumps (the previous TCP socket is dead after a restart).
 """
 
 import configparser
+import inspect
+import logging
 import os
 import sys
 from contextlib import contextmanager
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, FrozenSet, Tuple
 
 import pymysql
 from clickhouse_driver import Client
+from clickhouse_driver.connection import Connection
 
 from .config_util import read_config, resolve_env, config_path
 from .runtime import get_windows_host_ip, is_wsl
@@ -28,6 +31,52 @@ from .wrappers import (
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
+
+logger = logging.getLogger(__name__)
+
+# db.ini is shared with other tools (db-tunnel keeps `persistent_port` per
+# section). sql-buddy hands a section to the driver as kwargs, so a key that
+# belongs to another tool reached the driver and killed every connection
+# (`Connection.__init__() got an unexpected keyword argument 'persistent_port'`,
+# receipt 2026-12-02). The accepted-key set is therefore read from the drivers
+# themselves: sql-buddy stays independent of whatever else writes the file,
+# and a driver upgrade is followed without an edit here.
+#
+# `Client.__init__` is `(self, *args, **kwargs)` — not introspectable — so its
+# own keyword names (the ones it pops before forwarding to `Connection`) are
+# listed by hand. These are the driver's vocabulary, not another tool's; keep
+# in step with clickhouse_driver/client.py `__init__`.
+_CLICKHOUSE_CLIENT_KEYS: FrozenSet[str] = frozenset({
+    'alt_hosts', 'round_robin', 'settings',
+    'insert_block_size', 'strings_as_bytes', 'strings_encoding', 'use_numpy',
+    'opentelemetry_traceparent', 'opentelemetry_tracestate', 'quota_key',
+    'input_format_null_as_default', 'namedtuple_as_json', 'server_side_params',
+})
+
+
+def _accepted_keywords(callable_, *extra: str) -> FrozenSet[str]:
+    """Keyword names `callable_` accepts, plus `extra`; empty if it accepts any.
+
+    A signature with a bare `**kwargs` accepts everything, so no filtering is
+    possible (or needed) — returns an empty set, which callers treat as 'all'.
+    """
+    params = inspect.signature(callable_).parameters
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return frozenset()
+    return frozenset(
+        name for name, p in params.items()
+        if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                      inspect.Parameter.KEYWORD_ONLY)
+    ) | frozenset(extra)
+
+
+# pymysql.connect has a real signature. Client forwards to Connection, whose
+# signature is real too, after popping its own keys.
+_MYSQL_KEYS: FrozenSet[str] = _accepted_keywords(pymysql.connect)
+# `inspect.signature(Connection)` is the constructor signature — no `self`.
+_CLICKHOUSE_KEYS: FrozenSet[str] = _accepted_keywords(
+    Connection, *_CLICKHOUSE_CLIENT_KEYS)
+assert 'self' not in _CLICKHOUSE_KEYS
 
 
 def _get_tunnel_manager():
@@ -123,18 +172,30 @@ class DBManager:
         self._cache[name] = {'client': client, 'gen': gen}
         return client
 
-    def _resolve_conn_config(self, section: str, default_port: int) -> dict:
-        """Build driver kwargs for a section: strip meta keys, resolve host/port.
+    def _resolve_conn_config(self, section: str, default_port: int,
+                             accepts: FrozenSet[str] = frozenset()) -> dict:
+        """Build driver kwargs for a section: keep only keys the driver takes,
+        resolve host/port.
+
+        `accepts` is the driver's keyword set. Section keys outside it are
+        dropped — sql-buddy's own meta keys and any key another tool keeps in
+        db.ini alike — and logged by NAME only (values may be passwords).
+        An empty `accepts` means the driver takes anything: nothing is dropped.
 
         Self-tunneled connections connect to localhost:local_port (the SSH forward).
         Otherwise the legacy WSL host-override applies when running inside WSL.
         """
-        conn_config = dict(self._cfg[section])
-        # Meta keys consumed elsewhere, not by the DB driver.
-        for meta in ('type', 'tunnel', 'remote_host', 'remote_port', 'local_port'):
-            conn_config.pop(meta, None)
-        for k, v in list(conn_config.items()):
+        conn_config = {}
+        ignored = []
+        for k, v in self._cfg[section].items():
+            if accepts and k not in accepts:
+                ignored.append(k)
+                continue
             conn_config[k] = resolve_env(str(v))
+        if ignored:
+            logger.info(
+                "db.ini [%s]: ignoring keys the driver does not accept: %s",
+                section, ', '.join(sorted(ignored)))
 
         if _get_tunnel_manager().block_for(section) is not None:
             conn_config['host'] = 'localhost'
@@ -148,7 +209,7 @@ class DBManager:
         return conn_config
 
     def _create_clickhouse_client(self, section: str) -> Client:
-        cfg = self._resolve_conn_config(section, 9000)
+        cfg = self._resolve_conn_config(section, 9000, _CLICKHOUSE_KEYS)
         # Default timeouts: a black-holed endpoint (dead tunnel forward, silent
         # DB) must raise instead of parking the caller's worker thread in a
         # socket read forever. Explicit keys in the db.ini section win.
@@ -159,7 +220,7 @@ class DBManager:
         return Client(**cfg)
 
     def _create_mysql_client(self, section: str) -> MySQLConnectionWrapper:
-        cfg = self._resolve_conn_config(section, 3306)
+        cfg = self._resolve_conn_config(section, 3306, _MYSQL_KEYS)
         # Same bounds for MySQL; read/write must exceed the 600s
         # innodb_lock_wait_timeout the locked wrapper sets, so legit
         # lock-waits are not cut short.
