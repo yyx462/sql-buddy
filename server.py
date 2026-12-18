@@ -85,8 +85,11 @@ def _hint_for(exc, connection: str | None = None) -> dict:
         return {"hint": f"Unknown connection '{connection}'. Call list_connections to list valid names."}
     if any(k in low for k in ('refused', 'timed out', 'timeout', 'connect', 'socket',
                               ' eof', 'closed', 'tunnel')):
-        return {"hint": "Transport/connection error. Call check_connection to confirm; in External "
-                        "tunnel mode the user's SSH tunnel may be down. Call list_connections to verify config."}
+        target = connection or '<connection>'
+        return {"hint": "Transport/connection error, usually an SSH tunnel that is down or half-open. "
+                        f"Check the tunnel outside this server (for example: db-tunnel status {target}); "
+                        "in External tunnel mode the tunnel the user runs may be down. "
+                        "Call list_connections to verify config."}
     if any(k in low for k in ('access denied', 'authentication', 'auth', 'password', 'login')):
         return {"hint": "DB authentication failed - ask the user to check user/password in db.ini."}
     if 'table' in low and any(k in low for k in ('exist', 'not found', 'unknown')):
@@ -110,7 +113,9 @@ mcp = FastMCP("sql-buddy", instructions=(
     "`get_history` (past queries), `explain` (EXPLAIN plan + cost), `check_connection` (ping one connection). "
     "`connection` names a db.ini section (e.g. 'ck'); `database` in list_tables names a table namespace inside that server. "
     "LIMIT is auto-added for SELECT/WITH (default 10, max 2000) - write an explicit `LIMIT N` (up to 2000) for more rows. "
-    "Error recovery playbook: on a connection/transport error, call `check_connection` then `list_connections` to verify the name; "
+    "Error recovery playbook: on a connection/transport error, check the SSH tunnel outside this server "
+    "(for example `db-tunnel status <connection>`) - a down or half-open tunnel is the usual cause - then "
+    "`list_connections` to verify the name; "
     "if a table is missing on a guessed connection, call `find_table` and re-query the top match's `connection`+`qualified_name`; "
     "a 'write blocked' error is expected (read-only). Every error JSON includes a `hint` field with the suggested next action - follow it. "
     "Tunnels: sql-buddy either opens its own SSH tunnel (Auto mode) or expects one the user runs externally (External mode). "
@@ -161,7 +166,8 @@ def check_connection(connection: str = DEFAULT_CONNECTION) -> str:
     {connection, status:'error', error, hint} on failure. Use this to diagnose
     tunnel/connectivity problems before running real queries, or to confirm a
     setup change. In External tunnel mode, an error usually means the user's
-    SSH tunnel is down."""
+    SSH tunnel is down. A down or half-open tunnel fails within the handshake
+    bound (15 s by default), never by hanging."""
     try:
         return check_connection_query(connection)
     except Exception as e:

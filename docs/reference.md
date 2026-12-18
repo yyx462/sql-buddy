@@ -40,6 +40,23 @@ External tunnel mode, the user's SSH tunnel may be down); missing table ->
 | `SQL_BUDDY_RESOURCES` | *(unset)* | Optional JSON `{connection: [table, ...]}` exposing selected table schemas as MCP resources. Advanced. |
 | `DB_QUERY_HISTORY_DIR` | `./database` | Where query history + caches are stored. |
 
+**Timeouts (per `db.ini` section, seconds).** Every tool call opens a fresh
+connection, so the first hello to the database is bounded on its own; queries
+keep the long read timeout.
+
+| Key | Default | Covers |
+|-----|---------|--------|
+| `connect_timeout` | `10` | The TCP connect. |
+| `handshake_timeout` | `15` | Connect plus the first reply (the driver handshake). Never above the read timeout. |
+| `read_timeout` (MySQL) / `send_receive_timeout` (ClickHouse) | `900` | Waiting for query results and lock waits. |
+| `write_timeout` (MySQL) | `900` | Sending a query. |
+
+On a tunnel whose local port accepts but whose ssh connection is half-dead,
+the hello never gets its reply; the call fails inside `handshake_timeout`
+with a transport error instead of waiting `read_timeout`. One limit: a
+reconnect inside a single call (tunnel dying between hello and query) waits
+under the read timeout again.
+
 ```
 .mcp.json                             # project-scope MCP client config (uv run server.py)
 connections/config/db.ini          # your credentials + ssh blocks (gitignored, never commit)
@@ -60,6 +77,11 @@ changed, or `local_port` already in use. Test the SSH leg manually:
 **"Connection refused" / "timed out"** -> the tunnel came up but the DB target
 is wrong. `remote_host`/`remote_port` must be the DB's address **as seen from
 the bastion**, not your laptop.
+
+**A tool returns a transport error after ~15 s** -> the tunnel is down or
+half-open: its local port accepts but nothing answers. Check it outside
+SQL Buddy (`db-tunnel status <connection>` where that tool exists), bring it
+up, then retry. Raise `handshake_timeout` only for a genuinely slow first hop.
 
 **"Unknown connection" / wrong connection used** -> the `connection` name must
 match a `[section]` in `db.ini`. Run `list_connections()`. Check

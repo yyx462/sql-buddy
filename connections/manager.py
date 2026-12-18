@@ -96,6 +96,11 @@ def _get_tunnel_manager():
 
 DEFAULT_REMOTE_DB_CREDS: Dict[str, Tuple[str, str]] = {}
 
+DEFAULT_HANDSHAKE_TIMEOUT = 15
+
+# Read by sql-buddy before the section is handed to a driver (see _resolve_conn_config).
+_SQL_BUDDY_KEYS: FrozenSet[str] = frozenset({'handshake_timeout'})
+
 
 def connection_type(cfg, section: str) -> str:
     """Resolve a connection's DBMS type.
@@ -178,9 +183,10 @@ class DBManager:
         resolve host/port.
 
         `accepts` is the driver's keyword set. Section keys outside it are
-        dropped — sql-buddy's own meta keys and any key another tool keeps in
-        db.ini alike — and logged by NAME only (values may be passwords).
-        An empty `accepts` means the driver takes anything: nothing is dropped.
+        dropped — any key another tool keeps in db.ini alike — and logged by
+        NAME only (values may be passwords). An empty `accepts` means the
+        driver takes anything: nothing is dropped. Keys in `_SQL_BUDDY_KEYS`
+        are read by sql-buddy itself: neither forwarded nor logged.
 
         Self-tunneled connections connect to localhost:local_port (the SSH forward).
         Otherwise the legacy WSL host-override applies when running inside WSL.
@@ -188,6 +194,8 @@ class DBManager:
         conn_config = {}
         ignored = []
         for k, v in self._cfg[section].items():
+            if k in _SQL_BUDDY_KEYS:
+                continue
             if accepts and k not in accepts:
                 ignored.append(k)
                 continue
@@ -217,7 +225,13 @@ class DBManager:
         cfg.setdefault('send_receive_timeout', 900)
         for k in ('connect_timeout', 'send_receive_timeout'):
             cfg[k] = int(cfg[k])  # ini values arrive as strings; drivers want ints
-        return Client(**cfg)
+        client = Client(**cfg)
+        handshake = self._handshake_timeout(section, cfg['send_receive_timeout'])
+        client.connection.send_receive_timeout = handshake
+        client.connection.connect()
+        client.connection.send_receive_timeout = cfg['send_receive_timeout']
+        client.connection.socket.settimeout(cfg['send_receive_timeout'])
+        return client
 
     def _create_mysql_client(self, section: str) -> MySQLConnectionWrapper:
         cfg = self._resolve_conn_config(section, 3306, _MYSQL_KEYS)
@@ -229,7 +243,15 @@ class DBManager:
         cfg.setdefault('write_timeout', 900)
         for k in ('connect_timeout', 'read_timeout', 'write_timeout'):
             cfg[k] = int(cfg[k])  # ini values arrive as strings; drivers want ints
-        return MySQLConnectionWrapper(pymysql.connect(**cfg))
+        handshake = self._handshake_timeout(section, cfg['read_timeout'])
+        conn = pymysql.connect(**{**cfg, 'read_timeout': handshake})
+        conn._read_timeout = cfg['read_timeout']
+        return MySQLConnectionWrapper(conn)
+
+    def _handshake_timeout(self, section: str, ceiling: int) -> int:
+        raw = self._cfg[section].get('handshake_timeout')
+        bound = DEFAULT_HANDSHAKE_TIMEOUT if raw is None else int(raw)
+        return min(bound, ceiling)
 
     def all_clients(self) -> Dict[str, Any]:
         return {name: entry['client'] for name, entry in self._cache.items()}

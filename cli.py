@@ -467,8 +467,9 @@ def _live_hint(msg: str) -> str:
     low = msg.lower()
     if any(k in low for k in ("refused", "timed out", "timeout", "tunnel",
                               "connect", "socket", " eof", "closed")):
-        return (f"{msg} | hint: transport/tunnel error — in External mode the "
-                "user's tunnel may be down; in Auto mode check remote_host/"
+        return (f"{msg} | hint: transport/tunnel error, usually an SSH tunnel that is "
+                "down or half-open — check the tunnel outside sql-buddy (for example: "
+                "db-tunnel status <connection>); in Auto mode check remote_host/"
                 "remote_port (the DB as seen from the bastion)")
     if any(k in low for k in ("access denied", "authentication", "auth",
                               "password", "login")):
