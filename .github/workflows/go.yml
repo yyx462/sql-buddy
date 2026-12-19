@@ -25,22 +25,24 @@ jobs:
       run:
         working-directory: go
     steps:
-      # The Windows runner's git defaults to core.autocrlf=true, which checks
-      # the sources out with CRLF — and gofmt then reports every file as
-      # unformatted. Go sources are LF; say so before the checkout.
-      - name: Keep LF line endings
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go/go.mod
+      # `gofmt -l` reports a CRLF file as unformatted, and the Windows runner
+      # checks the sources out with CRLF, so compare the LF-normalised text.
       - name: gofmt
+        shell: bash
         run: |
-          unformatted="$(gofmt -l .)"
+          unformatted=""
+          while IFS= read -r -d "" f; do
+            if ! cmp -s <(tr -d "\r" <"$f") <(tr -d "\r" <"$f" | gofmt); then
+              unformatted="$unformatted
+            $f"
+            fi
+          done < <(find . -name "*.go" -print0)
           if [ -n "$unformatted" ]; then
-            echo "not gofmt-clean:"
-            echo "$unformatted"
+            echo "not gofmt-clean:$unformatted"
             exit 1
           fi
       - name: Build

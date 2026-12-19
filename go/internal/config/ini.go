@@ -240,7 +240,7 @@ func replaceInvalidUTF8(raw []byte) string {
 	var b strings.Builder
 	b.Grow(len(raw) + 8)
 	for i := 0; i < len(raw); {
-		r, size := utf8.DecodeRuneInString(string(raw[i:]))
+		r, size := utf8.DecodeRune(raw[i:])
 		if r != utf8.RuneError || size != 1 {
 			b.Write(raw[i : i+size])
 			i += size
