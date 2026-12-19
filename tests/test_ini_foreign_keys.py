@@ -38,7 +38,12 @@ class _Offline:
 
     def __init__(self):
         self.connection = _Offline._Connection()
+        self.connections = []      # alt_hosts; none in these sections
         self._read_timeout = None
+        self._sock = _Offline._Socket()
+
+    def get_connection(self):
+        return self.connection
 
 
 def _bind(real_callable, *prefix):

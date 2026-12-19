@@ -511,6 +511,10 @@ class _Capture:
         self.kwargs = kwargs
         self.closed = False
         self.connection = _Capture._Connection()
+        self.connections = []      # alt_hosts; none in these sections
+
+    def get_connection(self):
+        return self.connection
 
     def disconnect(self):
         self.closed = True

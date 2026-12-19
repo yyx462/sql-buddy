@@ -10,6 +10,7 @@ SQL Buddy: a read-only database access server exposed over the MCP protocol for 
 | **DBMS database**       | A namespace *inside* a server that groups tables (`SHOW TABLES FROM` target)    | schema, database                |
 | **Table**               | A table within a **DBMS database**, reached through a **Connection**            | relation, tbl                   |
 | **Connection type**     | Whether a **Connection** speaks ClickHouse or MySQL; inferred from section name | engine, flavor                  |
+| **Handshake bound**     | The `handshake_timeout` seconds a fresh connection may wait for its first reply (the driver handshake); **Queries** afterwards run under the long read timeout | connect timeout (that is the TCP connect's own bound) |
 
 ## Query execution
 

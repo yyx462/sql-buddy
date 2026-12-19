@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, FrozenSet, Tuple
 
 import pymysql
-from clickhouse_driver import Client
+from clickhouse_driver import Client, errors
 from clickhouse_driver.connection import Connection
 
 from .config_util import read_config, resolve_env, config_path
@@ -226,12 +226,41 @@ class DBManager:
         for k in ('connect_timeout', 'send_receive_timeout'):
             cfg[k] = int(cfg[k])  # ini values arrive as strings; drivers want ints
         client = Client(**cfg)
-        handshake = self._handshake_timeout(section, cfg['send_receive_timeout'])
-        client.connection.send_receive_timeout = handshake
-        client.connection.connect()
-        client.connection.send_receive_timeout = cfg['send_receive_timeout']
-        client.connection.socket.settimeout(cfg['send_receive_timeout'])
+        self._connect_bounded(
+            client,
+            self._handshake_timeout(section, cfg['send_receive_timeout']),
+            cfg['send_receive_timeout'],
+        )
         return client
+
+    @staticmethod
+    def _connect_bounded(client: Client, handshake: float, query_timeout: int) -> None:
+        """Connect `client` now - each host's hello under `handshake` seconds -
+        then put the live connection back on `query_timeout`.
+
+        clickhouse-driver connects lazily, inside the first execute(), and
+        reads that first hello under send_receive_timeout: the long timeout
+        meant for queries. Doing the connect here is what lets the hello have
+        a bound of its own. Connection.connect() touches no query state (the
+        driver's establish_connection() cannot be reused - it marks the
+        connection mid-query), and get_connection() rotates hosts exactly as
+        that method does, so an alt_hosts section keeps its failover.
+        """
+        for connection in (client.connection, *client.connections):
+            connection.send_receive_timeout = handshake
+        error = None
+        for _ in range(1 + len(client.connections)):
+            client.connection = connection = client.get_connection()
+            try:
+                connection.connect()
+                error = None
+                break
+            except (errors.SocketTimeoutError, errors.NetworkError) as e:
+                error = e
+        if error is not None:
+            raise error
+        client.connection.send_receive_timeout = query_timeout
+        client.connection.socket.settimeout(query_timeout)
 
     def _create_mysql_client(self, section: str) -> MySQLConnectionWrapper:
         cfg = self._resolve_conn_config(section, 3306, _MYSQL_KEYS)
@@ -244,13 +273,33 @@ class DBManager:
         for k in ('connect_timeout', 'read_timeout', 'write_timeout'):
             cfg[k] = int(cfg[k])  # ini values arrive as strings; drivers want ints
         handshake = self._handshake_timeout(section, cfg['read_timeout'])
+        # pymysql connects inside connect() and reads the server greeting
+        # under read_timeout, so the handshake bound goes in as read_timeout;
+        # the live connection is then switched to the long one for queries.
         conn = pymysql.connect(**{**cfg, 'read_timeout': handshake})
         conn._read_timeout = cfg['read_timeout']
+        conn._sock.settimeout(cfg['read_timeout'])
         return MySQLConnectionWrapper(conn)
 
-    def _handshake_timeout(self, section: str, ceiling: int) -> int:
+    def _handshake_timeout(self, section: str, ceiling) -> float:
+        """Seconds the first reply (the driver handshake) may take.
+
+        `handshake_timeout` from the section, DEFAULT_HANDSHAKE_TIMEOUT when
+        unset. Never above `ceiling` (the long timeout), so the hello can
+        never outlast a query. The value is never echoed back: a misplaced
+        line in db.ini may hold anything.
+        """
         raw = self._cfg[section].get('handshake_timeout')
-        bound = DEFAULT_HANDSHAKE_TIMEOUT if raw is None else int(raw)
+        if raw is None:
+            return min(DEFAULT_HANDSHAKE_TIMEOUT, ceiling)
+        try:
+            bound = float(resolve_env(raw))
+        except ValueError:
+            bound = 0
+        if bound <= 0:
+            raise ValueError(
+                f"[{section}] handshake_timeout must be a number of seconds > 0"
+            )
         return min(bound, ceiling)
 
     def all_clients(self) -> Dict[str, Any]:

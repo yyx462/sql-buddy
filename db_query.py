@@ -19,6 +19,8 @@ logging.basicConfig(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import db_security as _security
+import pymysql
+from clickhouse_driver import errors as clickhouse_errors
 
 from connections import LockedDBManager as DBManager, connection_type
 from connections.config_util import config_path, cache_dir_path
@@ -45,6 +47,63 @@ def clean_db_error(msg: str) -> str:
         return msg
     cleaned = msg[:marker].rstrip()
     return cleaned or msg
+
+
+# --- agent-friendly error hints -------------------------------------------
+# Tools return JSON. On failure we add `connection` (which endpoint failed) and
+# `hint` (the next action an agent should take) so agents can react programably.
+# Lives here, not in server.py, so every tool gets it: most `*_query` functions
+# catch the exception themselves and return the error JSON.
+
+def _is_transport_error(exc) -> bool:
+    """A network failure: the drivers' own exception classes, or a message
+    that reads like one. The classes come first because clickhouse-driver's
+    timeout says only "Code: 209. (host:port)" - nothing for text to match."""
+    if isinstance(exc, (clickhouse_errors.NetworkError,
+                        clickhouse_errors.SocketTimeoutError)):
+        return True
+    # pymysql: can't connect / server gone away / lost connection.
+    if isinstance(exc, pymysql.err.OperationalError) and exc.args[:1] and exc.args[0] in (2003, 2006, 2013):
+        return True
+    low = str(exc).lower()
+    return any(k in low for k in ('refused', 'timed out', 'timeout', 'connect', 'socket',
+                                  ' eof', 'closed', 'tunnel'))
+
+
+def error_hint(exc, connection: str | None = None) -> dict:
+    """Map an exception to an actionable hint dict (possibly empty)."""
+    low = str(exc).lower()
+    cls = exc.__class__.__name__
+    if isinstance(exc, AssertionError):
+        return {"hint": "Only SELECT/SHOW/DESCRIBE/EXPLAIN/USE/WITH/EXISTS are allowed (read-only)."}
+    if isinstance(exc, PermissionError):
+        return {"hint": "Write operations are blocked by design - sql-buddy is read-only."}
+    if 'no section' in low or 'unknown connection' in low or cls == 'AttributeError':
+        return {"hint": f"Unknown connection '{connection}'. Call list_connections to list valid names."}
+    if _is_transport_error(exc):
+        # A transport error means the name was valid - no call into this server
+        # can tell the agent more. db.ini spells the section with dashes; the
+        # `connection` param may not.
+        section = (connection or '').replace('_', '-') or '<connection>'
+        return {"hint": "Transport/connection error, usually an SSH tunnel that is down or half-open. "
+                        f"Check it with db-tunnel status {section}; if it is down, bring it up with "
+                        f"db-tunnel up {section} and retry. In External tunnel mode the tunnel the "
+                        "user runs may be down - ask them to check it."}
+    if any(k in low for k in ('access denied', 'authentication', 'auth', 'password', 'login')):
+        return {"hint": "DB authentication failed - ask the user to check user/password in db.ini."}
+    if 'table' in low and any(k in low for k in ('exist', 'not found', 'unknown')):
+        return {"hint": "Table not found on this connection. Call find_table to locate it across all connections."}
+    return {}
+
+
+def error_payload(exc, connection: str | None = None) -> dict:
+    """The error JSON a tool returns on failure: `error`, plus the
+    `connection` that failed and a `hint` whenever one applies."""
+    payload = {"error": clean_db_error(str(exc))}
+    if connection:
+        payload["connection"] = connection
+    payload.update(error_hint(exc, connection))
+    return payload
 
 
 # LIMIT enforcement for SELECT/WITH queries
@@ -315,7 +374,7 @@ def table_schema_query(tbl_name: str, connection: str = 'ck', force_refresh: boo
     except Exception as e:
         if tbl_name in cache:
             return cache[tbl_name]
-        return {'error': clean_db_error(str(e))}
+        return error_payload(e, connection)
 
 
 # --- Table Info ---
@@ -443,7 +502,7 @@ def table_info_query(tbl_name: str, connection: str = 'ck', force_refresh: bool 
     except Exception as e:
         if tbl_name in cache:
             return cache[tbl_name]
-        return {'error': clean_db_error(str(e))}
+        return error_payload(e, connection)
 
 
 # --- History ---
@@ -541,7 +600,7 @@ def list_tables(connection: str = 'ck', database: str | None = None, like: str |
 
         return json.dumps({"tables": tables, "count": len(tables)}, default=str)
     except Exception as e:
-        return json.dumps({"error": clean_db_error(str(e))})
+        return json.dumps(error_payload(e, connection), default=str)
 
 
 # --- Cross-Connection Table Locator ---
@@ -777,7 +836,7 @@ def explain_query(sql: str, connection: str = 'ck') -> str:
             "cost_estimates": cost_info if cost_info else None,
         }, default=str)
     except Exception as e:
-        return json.dumps({"error": clean_db_error(str(e))})
+        return json.dumps(error_payload(e, connection), default=str)
 
 
 # --- Decimal Handling ---
@@ -850,4 +909,4 @@ def execute_query(sql: str, connection: str = 'ck') -> str:
         return json.dumps(result_data, default=str)
 
     except Exception as e:
-        return json.dumps({"error": clean_db_error(str(e))})
+        return json.dumps(error_payload(e, connection), default=str)
