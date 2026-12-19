@@ -25,6 +25,12 @@ jobs:
       run:
         working-directory: go
     steps:
+      # The Windows runner's git defaults to core.autocrlf=true, which checks
+      # the sources out with CRLF — and gofmt then reports every file as
+      # unformatted. Go sources are LF; say so before the checkout.
+      - name: Keep LF line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
