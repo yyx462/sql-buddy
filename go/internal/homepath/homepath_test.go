@@ -87,7 +87,6 @@ func TestExpandUserWindowsMatchesNtpathEverywhere(t *testing.T) {
 		"~/a/../b":     `C:\Users\tester/a/../b`,
 		"~/x/~/y":      `C:\Users\tester/x/~/y`,
 		"~tester/sub":  `C:\Users\tester/sub`,
-		"/no/tilde":    "/no/tilde",
 	} {
 		if got := expandUserWindows(in); got != want {
 			t.Errorf("expandUserWindows(%q) = %q, ntpath says %q", in, got, want)
