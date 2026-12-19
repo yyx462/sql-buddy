@@ -1,241 +1,273 @@
 // Package config reads the db.ini that SQL Buddy shares with other tools.
 //
 // The file is owned by the user and written by several tools (db-tunnel keeps
-// keys in it too), so this package mirrors the Python reader
-// (connections/config_util.py + connections/manager.py) exactly: same
-// section names, same defaults, and the PR #36 rule — a key the driver does
-// not accept is dropped, never forwarded.
+// keys in it too), so this package mirrors the Python reader —
+// connections/config_util.py plus the config half of connections/manager.py —
+// rule for rule: the same section names, the same key names, [DEFAULT]
+// inheritance, `$env:NAME` references, and the PR #36 rule that a key the
+// driver does not accept is ignored, never forwarded. ini.go carries the
+// configparser port and lists the rules it pins.
 //
-// No error from this package ever carries a value from db.ini: a value may
-// be a password. Foreign keys are reported by name only.
+// Nothing is resolved before it is needed: a section with an unknown type or
+// an unset `$env:` reference fails when THAT Connection is used, exactly as
+// it does in Python, so one bad section never takes the others down.
+//
+// No error from this package carries a value from db.ini: a value may be a
+// password. Foreign keys and parse errors are reported by name and line
+// number only.
 package config
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/yyx462/sql-buddy/go/internal/pystr"
 )
 
 // FileName is the config file's name inside the config dir.
 const FileName = "db.ini"
 
+// EnvOverride names the db.ini — or the directory holding it — explicitly.
+// When set it is strict: a missing file is an error, never a fallback.
+const EnvOverride = "SQL_BUDDY_CONFIG"
+
 // Connection types (UBIQUITOUS_LANGUAGE.md: "Connection type").
 const (
 	TypeClickHouse = "clickhouse"
 	TypeMySQL      = "mysql"
-	TypeMariaDB    = "mariadb"
 )
 
-// Connection is one db.ini section: a configured, named DB endpoint.
-type Connection struct {
-	Name string
-	// Type is the resolved Connection type: `clickhouse`, `mysql` or
-	// `mariadb` from the section, else inferred from the section-name prefix.
-	Type string
-	// Values holds only the keys the driver accepts (plus the defaults),
-	// with keys lower-cased and `$env:NAME` references resolved from the
-	// environment. Nothing else in the section is forwarded.
-	Values map[string]string
-	// Dropped names, sorted, the section keys the driver does not accept —
-	// other tools' keys, typos and sql-buddy's own `type`. Names only.
-	Dropped []string
+// File is a parsed db.ini: the RawConfigParser read_config returns.
+type File struct {
+	Path string
+
+	order    []string
+	sections map[string]*sectionData
+	defaults *sectionData
 }
 
-// Config is a parsed db.ini.
-type Config struct {
-	Path        string
-	Connections map[string]*Connection
+// Load reads the db.ini at Path(): what DBManager() with no argument does.
+func Load() (*File, error) {
+	return LoadFile(Path())
 }
 
-// mysqlKeys and clickhouseKeys are the db.ini vocabulary: the keyword names
-// the Python drivers accept, frozen from inspect.signature(pymysql.connect)
-// and from clickhouse_driver.connection.Connection plus the keywords
-// Client.__init__ pops itself (pymysql 2.2.8, clickhouse-driver 0.2.10).
-// Python reads these from the driver at import; Go carries the copy so a
-// config read never imports a driver (ADR 0006).
-var (
-	mysqlKeys = map[string]bool{
-		"auth_plugin_map": true, "autocommit": true, "binary_prefix": true,
-		"bind_address": true, "charset": true, "client_flag": true,
-		"collation": true, "compress": true, "connect_timeout": true,
-		"conv": true, "cursorclass": true, "database": true, "db": true,
-		"defer_connect": true, "host": true, "init_command": true,
-		"local_infile": true, "max_allowed_packet": true, "named_pipe": true,
-		"passwd": true, "password": true, "port": true, "program_name": true,
-		"read_default_file": true, "read_default_group": true,
-		"read_timeout": true, "server_public_key": true, "sql_mode": true,
-		"ssl": true, "ssl_ca": true, "ssl_cert": true, "ssl_disabled": true,
-		"ssl_key": true, "ssl_key_password": true, "ssl_verify_cert": true,
-		"ssl_verify_identity": true, "unix_socket": true, "use_unicode": true,
-		"user": true, "write_timeout": true,
-	}
-	clickhouseKeys = map[string]bool{
-		"alt_hosts": true, "ca_certs": true, "certfile": true,
-		"check_hostname": true, "ciphers": true, "client_name": true,
-		"client_revision": true, "compress_block_size": true,
-		"compression": true, "connect_timeout": true, "database": true,
-		"disable_reconnect": true, "host": true,
-		"input_format_null_as_default": true, "insert_block_size": true,
-		"keyfile": true, "keypass": true, "namedtuple_as_json": true,
-		"opentelemetry_traceparent": true, "opentelemetry_tracestate": true,
-		"password": true, "port": true, "quota_key": true,
-		"round_robin": true, "secure": true, "send_receive_timeout": true,
-		"server_hostname": true, "server_side_params": true, "settings": true,
-		"settings_is_important": true, "ssl_version": true,
-		"strings_as_bytes": true, "strings_encoding": true,
-		"sync_request_timeout": true, "tcp_keepalive": true,
-		"use_numpy": true, "user": true, "verify": true,
-	}
-)
-
-// driverDefaults are what the Python client factories set when a section
-// omits them (manager.py _create_clickhouse_client / _create_mysql_client).
-var driverDefaults = map[string]map[string]string{
-	TypeClickHouse: {"port": "9000", "connect_timeout": "10", "send_receive_timeout": "900"},
-	TypeMySQL:      {"port": "3306", "connect_timeout": "10", "read_timeout": "900", "write_timeout": "900"},
-}
-
-// Load reads the db.ini in dir. dir may be the directory holding db.ini or
-// the file itself; an empty dir means Path(). A missing file is an error
-// wrapping fs.ErrNotExist.
-func Load(dir string) (*Config, error) {
-	if dir == "" {
-		dir = Path()
-	}
-	path := dir
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
-		path = filepath.Join(dir, FileName)
+// LoadFile reads and parses the db.ini at path. A missing file is a
+// *FileNotFoundError — DBManager's own check, which list_connections turns
+// into an empty listing; a malformed file is a parse error.
+func LoadFile(path string) (*File, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, &FileNotFoundError{Path: path}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	sections, order, err := parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	// configparser folds [DEFAULT] into every section; it is not a section.
-	defaults := sections["DEFAULT"]
-	delete(sections, "DEFAULT")
-	order = slices.DeleteFunc(order, func(name string) bool { return name == "DEFAULT" })
-	cfg := &Config{Path: path, Connections: map[string]*Connection{}}
-	for _, name := range order {
-		for k, v := range defaults {
-			if _, ok := sections[name][k]; !ok {
-				sections[name][k] = v
-			}
-		}
-		c, err := build(name, sections[name])
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		cfg.Connections[name] = c
-	}
-	return cfg, nil
-}
-
-// build turns one raw section into a Connection: resolve the type, keep only
-// the keys its driver accepts, apply the defaults.
-func build(name string, section map[string]string) (*Connection, error) {
-	ctype, err := resolveType(name, section)
+	order, sections, defaults, err := parseINI(decodeINI(raw))
 	if err != nil {
 		return nil, err
 	}
-	var accepts map[string]bool
-	var defaults map[string]string
-	switch ctype {
-	case TypeClickHouse:
-		accepts, defaults = clickhouseKeys, driverDefaults[TypeClickHouse]
-	case TypeMySQL, TypeMariaDB:
-		accepts, defaults = mysqlKeys, driverDefaults[TypeMySQL]
-	default:
-		return nil, fmt.Errorf("Unsupported connection type '%s' for [%s]", ctype, name)
-	}
-	c := &Connection{Name: name, Type: ctype, Values: map[string]string{}}
-	for k, v := range section {
-		if !accepts[k] {
-			c.Dropped = append(c.Dropped, k)
-			continue
-		}
-		if env, ok := strings.CutPrefix(v, "$env:"); ok {
-			resolved, set := os.LookupEnv(env)
-			if !set {
-				return nil, fmt.Errorf("[%s] $env:%s is not set in the environment; set the variable (or the .env file) and retry", name, env)
-			}
-			v = resolved
-		}
-		c.Values[k] = v
-	}
-	slices.Sort(c.Dropped)
-	for k, v := range defaults {
-		if _, ok := c.Values[k]; !ok {
-			c.Values[k] = v
-		}
-	}
-	return c, nil
+	return &File{Path: path, order: order, sections: sections, defaults: defaults}, nil
 }
 
-// resolveType reads an explicit `type = clickhouse|mysql|mariadb`; older
-// sections without one are inferred from the section-name prefix.
-func resolveType(name string, section map[string]string) (string, error) {
-	if explicit, ok := section["type"]; ok && explicit != "" {
-		return strings.ToLower(strings.TrimSpace(explicit)), nil
+// Sections lists the section names in file order, without [DEFAULT]:
+// cfg.sections(). Bastion blocks ([ssh:*]) are sections too; skip them with
+// IsBastionBlock where Python does.
+func (f *File) Sections() []string { return slices.Clone(f.order) }
+
+// HasSection reports whether name is a section of the file — the exact
+// name, case-sensitive. [DEFAULT] counts, as it does for `name in cfg`.
+func (f *File) HasSection(name string) bool {
+	return name == defaultSection || f.sections[name] != nil
+}
+
+// Section returns the section with exactly this name, or a *NoSectionError
+// (configparser's own error for cfg.get / cfg.options).
+func (f *File) Section(name string) (*Section, error) {
+	if !f.HasSection(name) {
+		return nil, &NoSectionError{Section: name}
 	}
-	lower := strings.ToLower(name)
+	return f.section(name), nil
+}
+
+// Connection returns the section a Connection name refers to. Connection
+// names use `_` where db.ini sections use `-` — DBManager.__getattr__ — so
+// `ck_prod` is the section `[ck-prod]`. An unknown name is an
+// *UnknownConnectionError, the AttributeError that lookup raises and one of
+// the classes server.py's hint logic keys on.
+func (f *File) Connection(name string) (*Section, error) {
+	section := strings.ReplaceAll(name, "_", "-")
+	if !f.HasSection(section) {
+		return nil, &UnknownConnectionError{Section: section}
+	}
+	return f.section(section), nil
+}
+
+// ConnectionType resolves a section's DBMS type: connections.manager.
+// connection_type. An explicit `type` wins, trimmed and lower-cased;
+// otherwise it is inferred from the section-name prefix, case-sensitively
+// (`ck*` → clickhouse, `db*` and `mysql*` → mysql); otherwise it is an error
+// carrying Python's exact text.
+func (f *File) ConnectionType(section string) (string, error) {
+	if !f.HasSection(section) {
+		return "", &NoSectionError{Section: section}
+	}
+	if explicit, ok := f.section(section).Get("type"); ok && explicit != "" {
+		return strings.ToLower(pystr.Strip(explicit)), nil
+	}
 	switch {
-	case strings.HasPrefix(lower, "ck"):
+	case strings.HasPrefix(section, "ck"):
 		return TypeClickHouse, nil
-	case strings.HasPrefix(lower, "db"), strings.HasPrefix(lower, "mysql"):
+	case strings.HasPrefix(section, "db"), strings.HasPrefix(section, "mysql"):
 		return TypeMySQL, nil
 	}
-	return "", fmt.Errorf("Unknown connection type for [%s]; set `type = clickhouse|mysql` in db.ini", name)
+	return "", fmt.Errorf("Unknown connection type for [%s]; set `type = clickhouse|mysql` in db.ini", section)
 }
 
-// parse reads INI text the way configparser.RawConfigParser does: `[section]`
-// headers, `key = value` (or `key: value`), `#`/`;` comment lines, keys
-// lower-cased, and a duplicate section or key is an error. Parse errors cite
-// the line number, never the line: a malformed line may hold a password.
-func parse(src []byte) (sections map[string]map[string]string, order []string, err error) {
-	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
-	sections = map[string]map[string]string{}
-	current := ""
-	for n, line := range strings.Split(string(src), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || line[0] == '#' || line[0] == ';' {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") || len(line) < 2 {
-				return nil, nil, fmt.Errorf("line %d: bad section header", n+1)
-			}
-			current = line[1 : len(line)-1]
-			if _, dup := sections[current]; dup {
-				return nil, nil, fmt.Errorf("line %d: duplicate section [%s]", n+1, current)
-			}
-			sections[current] = map[string]string{}
-			order = append(order, current)
-			continue
-		}
-		if current == "" {
-			return nil, nil, fmt.Errorf("line %d: content before the first section header", n+1)
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			if key, value, ok = strings.Cut(line, ":"); !ok {
-				return nil, nil, fmt.Errorf("line %d: expected `key = value`", n+1)
-			}
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" {
-			return nil, nil, fmt.Errorf("line %d: empty key", n+1)
-		}
-		if _, dup := sections[current][key]; dup {
-			return nil, nil, fmt.Errorf("line %d: duplicate key %q in section [%s]", n+1, key, current)
-		}
-		sections[current][key] = strings.TrimSpace(value)
+// IsBastionBlock reports whether a section is an `[ssh:*]` bastion
+// definition rather than a Connection: the prefix test list_connections,
+// find_table and the tunnel manager all apply, case-insensitively.
+func IsBastionBlock(section string) bool {
+	return strings.HasPrefix(strings.ToLower(section), "ssh:")
+}
+
+func (f *File) section(name string) *Section {
+	own, ok := f.sections[name]
+	if !ok { // [DEFAULT]: its own keys are the defaults
+		own = f.defaults
 	}
-	return sections, order, nil
+	return &Section{Name: name, own: own, defaults: f.defaults}
+}
+
+// Section is one db.ini section with its [DEFAULT] keys folded in.
+type Section struct {
+	Name string
+
+	own      *sectionData
+	defaults *sectionData
+}
+
+// KeyValue is one `key = value` of a section, the key lower-cased.
+type KeyValue struct {
+	Key   string
+	Value string
+}
+
+// Get returns the value of key, found whatever its case in the file and
+// through [DEFAULT]: cfg[section][key] / cfg.get(section, key, fallback=None).
+func (s *Section) Get(key string) (string, bool) {
+	return s.at(strings.ToLower(key))
+}
+
+func (s *Section) at(key string) (string, bool) {
+	if v, ok := s.own.get(key); ok {
+		return v, true
+	}
+	return s.defaults.get(key)
+}
+
+// Keys lists the section's key/value pairs in file order — the section's own
+// keys, then the ones it inherits from [DEFAULT] without overriding — the
+// order of cfg[section].items().
+func (s *Section) Keys() []KeyValue {
+	out := make([]KeyValue, 0, len(s.own.order)+len(s.defaults.order))
+	for _, k := range s.own.keysWithDefaults(s.defaults) {
+		v, _ := s.at(k)
+		out = append(out, KeyValue{Key: k, Value: v})
+	}
+	return out
+}
+
+// DriverKeys applies the PR #36 rule to the section: only the keys in
+// accepts are returned, every other key is reported by NAME in ignored
+// (sorted). The returned values have their `$env:NAME` references resolved
+// from the environment; an unset reference fails this section only, with
+// Python's message.
+//
+// A nil or empty accepts means the driver takes anything: nothing is dropped.
+//
+// ignored is the list to log, names only — a value may be a password. The
+// Python manager logs it as:
+//
+//	db.ini [<section>]: ignoring keys the driver does not accept: <sorted, ", "-joined>
+//
+// It is the driver layer that names its vocabulary; this package only
+// enforces it, so the Go drivers declare their own keys rather than copying
+// the Python drivers' (manager._resolve_conn_config).
+func (s *Section) DriverKeys(accepts KeySet) (kept []KeyValue, ignored []string, err error) {
+	for _, k := range s.own.keysWithDefaults(s.defaults) {
+		if len(accepts) > 0 {
+			if _, ok := accepts[k]; !ok {
+				ignored = append(ignored, k)
+				continue
+			}
+		}
+		raw, _ := s.at(k)
+		v, err := ResolveEnv(raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = append(kept, KeyValue{Key: k, Value: v})
+	}
+	slices.Sort(ignored)
+	return kept, ignored, nil
+}
+
+// KeySet is the set of key names a driver accepts.
+type KeySet map[string]struct{}
+
+// NewKeySet builds a KeySet from key names, folding each to lower case the
+// way configparser stores them.
+func NewKeySet(keys ...string) KeySet {
+	set := make(KeySet, len(keys))
+	for _, k := range keys {
+		set[strings.ToLower(k)] = struct{}{}
+	}
+	return set
+}
+
+// ResolveEnv resolves a `$env:NAME` reference against the environment:
+// connections.config_util.resolve_env. Any other value comes back as is. An
+// unset variable is an error naming the variable and nothing else.
+func ResolveEnv(value string) (string, error) {
+	varName, ok := strings.CutPrefix(value, "$env:")
+	if !ok {
+		return value, nil
+	}
+	resolved, set := os.LookupEnv(varName)
+	if !set {
+		return "", fmt.Errorf("[配置缺失] $env:%s 未在环境中设置。请确认 .env 文件存在（参考 .env.example）或手动设置该环境变量。", varName)
+	}
+	return resolved, nil
+}
+
+// FileNotFoundError reports a db.ini that is not there: the error
+// DBManager.__init__ raises. errors.Is(err, fs.ErrNotExist) holds.
+type FileNotFoundError struct {
+	Path string
+}
+
+func (e *FileNotFoundError) Error() string { return "Config file not found: " + e.Path }
+
+func (e *FileNotFoundError) Unwrap() error { return fs.ErrNotExist }
+
+// NoSectionError reports a lookup against a section the file does not have:
+// configparser.NoSectionError.
+type NoSectionError struct {
+	Section string
+}
+
+func (e *NoSectionError) Error() string { return "No section: " + pystr.Repr(e.Section) }
+
+// UnknownConnectionError reports a Connection name with no section behind
+// it: the AttributeError DBManager.__getattr__ raises.
+type UnknownConnectionError struct {
+	Section string
+}
+
+func (e *UnknownConnectionError) Error() string {
+	return fmt.Sprintf("No section [%s] in config", e.Section)
 }
