@@ -594,8 +594,8 @@ func TestOnlyAStatementWithItsOwnSettingsClauseIsLeftUnlocked(t *testing.T) {
 		"SELECT 1":                                               false,
 	} {
 
-		if got := hasSettingsClause(statement); got != want {
-			t.Errorf("hasSettingsClause(%q) = %v, want %v", statement, got, want)
+		if got := SettingsClauseAt(statement) >= 0; got != want {
+			t.Errorf("SettingsClauseAt(%q) = %d, want a clause: %v", statement, SettingsClauseAt(statement), want)
 		}
 	}
 }
@@ -642,5 +642,12 @@ func TestValuesAreJSONReady(t *testing.T) {
 	}
 	if got := clickHouseSeconds(time.Microsecond); got != 0.001 {
 		t.Fatalf("clickHouseSeconds floor = %s", fmt.Sprint(got))
+	}
+}
+
+func TestTheSettingsClausePositionIsWhereItStarts(t *testing.T) {
+	statement := "SELECT a FROM t WHERE b = 'SETTINGS c=1' SETTINGS d = 2"
+	if got := SettingsClauseAt(statement); got != len("SELECT a FROM t WHERE b = 'SETTINGS c=1' ") {
+		t.Fatalf("SettingsClauseAt = %d, clause starts at %d", got, len("SELECT a FROM t WHERE b = 'SETTINGS c=1' "))
 	}
 }

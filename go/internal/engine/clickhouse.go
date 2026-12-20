@@ -25,13 +25,13 @@ func (d *clickhouseDialect) abort(context.Context, int64) error { return nil }
 
 func (d *clickhouseDialect) prepare(ctx context.Context, c *sql.Conn, budget, remaining time.Duration, statement string) (context.Context, func(), error) {
 	settings := clickhouse.Settings{"max_execution_time": clickHouseSeconds(remaining)}
-	if !hasSettingsClause(statement) {
+	if SettingsClauseAt(statement) < 0 {
 		settings["readonly"] = int64(1)
 	}
 	return clickhouse.Context(ctx, clickhouse.WithSettings(settings)), func() {}, nil
 }
 
-func hasSettingsClause(statement string) bool {
+func SettingsClauseAt(statement string) int {
 	var quote byte
 	upper := strings.ToUpper(statement)
 	for i := 0; i < len(upper); i++ {
@@ -47,20 +47,20 @@ func hasSettingsClause(statement string) bool {
 			if nl := strings.IndexByte(upper[i:], '\n'); nl >= 0 {
 				i += nl
 			} else {
-				return false
+				return -1
 			}
 		case ch == '/' && strings.HasPrefix(upper[i:], "/*"):
 			end := strings.Index(upper[i:], "*/")
 			if end < 0 {
-				return false
+				return -1
 			}
 			i += end + 1
 		case ch == 'S' && strings.HasPrefix(upper[i:], "SETTINGS") && (i == 0 || !isIdentifierByte(upper[i-1])) &&
 			isSettingAssignment(upper[i+len("SETTINGS"):]):
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 func isSettingAssignment(text string) bool {
