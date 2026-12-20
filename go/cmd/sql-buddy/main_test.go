@@ -26,7 +26,7 @@ host = web.example
 func call(t *testing.T, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errOut strings.Builder
-	code := run(args, &out, &errOut)
+	code := run(args, strings.NewReader(""), &out, &errOut)
 	return out.String(), errOut.String(), code
 }
 
@@ -142,7 +142,7 @@ func TestDoctorDescribesTheSetupWithoutTouchingTheNetwork(t *testing.T) {
 		t.Fatalf("doctor --connect must report the unreachable database:\n%s", out)
 	}
 	t.Setenv("SQL_BUDDY_CONFIG", filepath.Join(t.TempDir(), "missing.ini"))
-	if out, _, code := call(t, "doctor"); code != 1 || !strings.Contains(out, "unusable") {
+	if out, _, code := call(t, "doctor"); code != 1 || !strings.Contains(out, "not usable yet") || !strings.Contains(out, "sql-buddy init") {
 		t.Fatalf("doctor with a missing config = %d %q", code, out)
 	}
 }

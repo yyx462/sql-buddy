@@ -1,6 +1,6 @@
 # 001 — Agent SQL quality tools (design note)
 
-> **Issue:** [#24](https://gitea.example.com/ying.yuxiang/sql-buddy/issues/24) —
+> **Issue:** Gitea issue #24 —
 > *Brainstorm: MCP tools that help agents write better ClickHouse/MySQL SQL.*
 > **Status:** PROPOSED · **Scope:** docs-only — no code changes in this issue.
 

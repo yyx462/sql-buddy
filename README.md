@@ -1,189 +1,140 @@
 # SQL Buddy
 
-A read-only **MCP server** that lets your AI agent (Claude Code, and any
-MCP-compatible client) safely query your **MySQL** and **ClickHouse** databases.
+[![npm](https://img.shields.io/npm/v/sqlbuddy)](https://www.npmjs.com/package/sqlbuddy)
+[![PyPI](https://img.shields.io/pypi/v/sqlbuddy-nwi)](https://pypi.org/project/sqlbuddy-nwi/)
 
-Your agent asks in plain language; SQL Buddy runs the SQL, enforces **read-only**
-(no `INSERT`/`UPDATE`/`DROP` ever reaches your data), adds safety `LIMIT`s, and
-caches results. You stay in control — the agent can look, never touch.
+**Read-only database access for AI agents.** SQL Buddy is a small program on
+your computer that lets an agent (Claude Code, OpenCode, Cursor and any other
+MCP client) look at your **MySQL** and **ClickHouse** databases. It can look.
+It can never change your data.
 
-```
-Your AI agent  ──MCP──►  SQL Buddy (runs locally)  ──►  your databases
-                          • opens its own SSH tunnel through a bastion
-                          • read-only guard · auto LIMIT · schema lookup
-```
+- **Read-only by design.** A statement that would change data is refused before
+  it leaves your computer.
+- **Nothing hangs.** Every call has a time limit (60 seconds), and the database
+  itself stops the statement at that limit.
+- **Your credentials stay with you.** Everything runs locally. Nothing is sent
+  anywhere.
 
-SQL Buddy runs **locally** (a small Python program, not a cloud service). It
-**opens the SSH tunnel itself** from a bastion + key + port mapping in `db.ini`
-— no separate `ssh -N` terminal, and your credentials never leave your machine.
-
----
-
-> **New: SQL Buddy v2 (Go).** One binary, one time budget per call that the
-> database enforces, pooled connections, and no ssh of its own. It reads the
-> same `db.ini`. See [docs/v2.md](docs/v2.md).
-
-## Prerequisites
-
-- **Python 3.11+** — `python3 --version`
-- **[uv](https://docs.astral.sh/uv/)** (recommended) or plain `pip`.
-- **SSH access** to a bastion/jump-host that can reach your databases: its
-  `user@host` + ssh `port` (often a high port like `22222`, **not** 22), a
-  **private key file**, and each DB's `host:port` **as seen from the bastion**.
-- **Read-only DB credentials** — a user that can `SELECT` but not write.
-- An **MCP-compatible client** (e.g. Claude Code, **Trae**).
-- **Windows only (Auto tunnels):** [OpenSSH Client](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse).
-  (Skip if you run the tunnel yourself in another terminal.)
-
-> Deep notes on tunnels, Windows/Trae, and every `db.ini` field live in
-> [`docs/setup.md`](docs/setup.md) and [`docs/windows-trae.md`](docs/windows-trae.md).
-
----
-
-## Quickstart
-
-**Install** (current release [![PyPI](https://img.shields.io/pypi/v/sqlbuddy-nwi.svg)](https://pypi.org/project/sqlbuddy-nwi/), Python ≥ 3.11):
+## Install
 
 ```bash
-# From PyPI (recommended):
-pip install sqlbuddy-nwi          # provides the `sql-buddy` command
-# …or run the latest instantly without installing:
-uvx --from sqlbuddy-nwi sql-buddy
+npm install -g sqlbuddy
 ```
 
-```bash
-# From source (for development):
-git clone https://github.com/yyx462/sql-buddy && cd sql-buddy
-uv run server.py                  # auto-provisions an isolated .venv, then serves
-```
+This gives you the `sql-buddy` command: one ready-made program for your
+platform. Nothing is downloaded or run at install time beyond that.
 
-**Configure & connect:**
+## What you need
 
-```bash
-sql-buddy init                    # interactive wizard → writes connections/config/db.ini
-sql-buddy doctor --connect        # green-checks db.ini, tunnels, MCP client config
-sql-buddy mcp add                 # registers sql-buddy with Claude Code (writes .mcp.json)
-```
+| You need | In plain words |
+|---|---|
+| A database account that can only **read** | A login that may look at data but not change it. Ask your database administrator for one. |
+| The database **address** | The machine's name or number (the host), and its door number (the port): `3306` for MySQL, `9000` for ClickHouse. |
+| Whether a **jump host** sits in between | A jump host (also called a bastion) is the one machine that is allowed to reach the database from outside. If there is one, you connect through a **tunnel**: a secure tube from your computer to the database, by way of the jump host. |
 
-> From a **git checkout**, prefix these with `uv run` (e.g. `uv run sql-buddy init`).
-> From a **pip / uvx install**, run `sql-buddy` directly — it's on your PATH.
+## Set up
 
-Restart your client, then ask your agent *"list the tables in the `ck`
-connection"* — if it answers, you're live. 🎉
-
-> **Bare `sql-buddy` (no command) runs the MCP server** — that's what your AI
-> client invokes, so configs hold no fragile absolute `.venv/bin/python` path.
-> `sql-buddy mcp add` auto-detects how you installed and writes the right
-> command: `uvx --from sqlbuddy-nwi sql-buddy` for a pip/uvx install,
-> `uv --directory … run server.py` for a checkout.
-> Other commands: `version`, `doctor [--connect]`, `mcp print|add`, `update-check`, `init`.
-> On **Windows**, see [`docs/windows-trae.md`](docs/windows-trae.md) and use
-> `sql-buddy mcp add --client trae`.
-
----
-
-## Configure connections (`db.ini`)
-
-Run the wizard (easiest) or copy the template:
+**1. Save your connections.** They go in one small file, `db.ini`:
 
 ```bash
 sql-buddy init
-# or, from a git checkout, copy the template and edit by hand:
-cp connections/config/db.ini.example connections/config/db.ini
-$EDITOR connections/config/db.ini
 ```
 
-Each database is one **section**; the `[bracketed]` name becomes the
-**connection name** your agent uses (e.g. `ck`, `mysql`, `prod-read`).
+It asks a few questions and writes the file so that only you can read it. Or
+write it by hand:
 
 ```ini
-# db.ini  —  NEVER commit this file (gitignored). It holds live credentials.
-
-[ssh:prod]
-host = bastion.example.com
-port = 22
-user = your_ssh_user
-key  = ~/.ssh/id_ed25519          # path to your private key (~ expanded)
-
-[ck]
-type        = clickhouse
-tunnel      = ssh:prod            # self-managed tunnel through the bastion above
-remote_host = 198.51.100.21           # DB host AS SEEN FROM the bastion
-remote_port = 9000                # DB port AS SEEN FROM the bastion
-local_port  = 10021               # localhost port the driver connects to
-user        = your_readonly_user
-password    = your_password
-database    = default
-
-[local-db]                        # direct (non-tunneled) connection also works
+[orders]
 type     = mysql
-host     = localhost
+host     = 127.0.0.1
 port     = 3306
 user     = your_readonly_user
 password = your_password
-database = myapp
+database = shop
 ```
 
-`remote_host`/`remote_port` are the DB **as seen from the bastion**, not your
-laptop — getting this wrong is the #1 setup failure. For the full field
-reference, SSH troubleshooting, and External (`ssh -N`) mode, see
-[`docs/setup.md`](docs/setup.md).
-
-🔒 Double-check `git status` does **not** list `db.ini` before any commit.
-
----
-
-## Connect your AI agent
+Behind a jump host, open the tunnel first and keep that command running:
 
 ```bash
-sql-buddy mcp add                      # Claude Code project → ./.mcp.json
-sql-buddy mcp add --scope user         # Claude Code user    → ~/.claude.json
-sql-buddy mcp add --client trae        # Trae project        → ./.trae/mcp.json
-sql-buddy mcp add --client trae --scope user   # Trae user-global
+ssh -N -o ExitOnForwardFailure=yes -p SSH_PORT -i ~/.ssh/THE_KEY \
+    -L 127.0.0.1:13306:DB_HOST_AS_SEEN_FROM_THE_JUMP_HOST:DB_PORT USER@JUMP_HOST
 ```
 
-Restart your client. Preview the exact block first with `sql-buddy mcp print`
-(paths filled in):
+Then use `host = 127.0.0.1` and `port = 13306` (the first number after `-L`).
 
-```json
-{
-  "mcpServers": {
-    "sql-buddy": {
-      "command": "uv",
-      "args": ["--directory", "/absolute/path/to/sql-buddy", "run", "server.py"]
-    }
-  }
-}
+**2. Check it.**
+
+```bash
+sql-buddy doctor --connect
 ```
 
-> No `uv` on the machine that runs your MCP client? `sql-buddy mcp print --python`
-> sets `command` to the running interpreter (`sys.executable`).
-> For other MCP clients (Cursor, Continue, WorkBuddy, …) and Windows/Trae
-> specifics, see [`docs/setup.md`](docs/setup.md) and [`docs/windows-trae.md`](docs/windows-trae.md).
+It prints `ok` for each connection, or the reason it failed.
 
----
+**3. Connect your agent.**
 
-## Security model (short)
+```bash
+sql-buddy mcp print
+```
 
-- **Read-only enforced in code**, before any SQL reaches the network. Write
-  keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, …) are
-  rejected by a guard layer wrapping every connection.
-- **Credentials stay local** — in `db.ini` on your machine, never sent anywhere.
-- **SSH tunnels bind to localhost only** (`127.0.0.1`); key-based auth only.
-- **`LIMIT` is always applied** to `SELECT`/`WITH` (default 10, hard cap 2000).
+This prints the settings block for your agent. MCP is the protocol agents use
+to call tools. Add `--client claude` or `--client opencode` for those clients.
+Put the block where your client keeps its MCP settings, then restart it.
 
-Full security posture and an error/troubleshooting matrix:
+> **Let your agent do all of this.** Tell it: *"Set up SQL Buddy for me."*
+> The guide for that ships inside the tool (`sql-buddy agents`), and the server
+> offers it as the `setup` prompt. It tells the agent what to ask you, step by
+> step, even when you have no database account yet.
+
+## What your agent can do
+
+| Tool | It |
+|---|---|
+| `query` | runs one read-only statement |
+| `find_table` | finds a table from part of its name, across every connection at once |
+| `get_table_definition` | lists the columns of a table |
+| `get_info` | shows how big a table is, without counting its rows |
+| `list_tables_tool` | lists the tables of one database |
+| `explain` | shows how the database plans to run a statement |
+| `list_connections_tool` | lists your connection names |
+| `check_connection` | shows why a connection fails |
+
+## When something fails
+
+Every failure comes back with a `kind` and a `hint`.
+
+| `kind` | What it means | What to do |
+|---|---|---|
+| `timeout` | The statement ran longer than allowed. | Narrow it with a date filter or a `LIMIT`, or pass `timeout_s` (up to 900). |
+| `transport` | Nothing answers at that address. | Is the tunnel running? Are host and port right? |
+| `auth` | The user or the password is wrong. | Check them in `db.ini`. |
+| `missing_table` | The table is not on that connection. | Call `find_table`. |
+| `pool_busy` | Every connection is in use. | Retry in a moment. |
+| `blocked` | The statement would change data. | SQL Buddy never does that. |
+
+## Options
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `pool` in `db.ini` | `8` | Connections kept open for that database. |
+| `max_pool` in `db.ini` | `32` | Connections at most. |
+| `tunnel_auto_up` in `db.ini` | off | Run `db-tunnel up <connection>` when the tunnel port is closed. |
+| `timeout_s` on `query` and `explain` | `60` | Seconds a call may take, `900` at most. |
+| `SQL_BUDDY_CONFIG` | | Where `db.ini` is, if it is not in the default folder. |
+
+Several agents at once share one server: run `sql-buddy serve` once and point
+every client at `http://127.0.0.1:7801/mcp`. `sql-buddy usage` shows what was
+called and how slow it was.
+
+## The Python tool (v1)
+
+The first version is still available: `pip install sqlbuddy-nwi`. It opens its
+own ssh tunnel and has a setup wizard. Its guide is in
+[`docs/setup.md`](docs/setup.md), its reference in
 [`docs/reference.md`](docs/reference.md).
 
----
+## For contributors
 
-## Documentation
-
-| Topic | Where |
-|-------|-------|
-| Full setup, SSH tunnels, `db.ini` field reference, other MCP clients, agent-install rules | [`docs/setup.md`](docs/setup.md) |
-| Windows & Trae IDE notes | [`docs/windows-trae.md`](docs/windows-trae.md) |
-| MCP tools, configuration vars, troubleshooting, security reference | [`docs/reference.md`](docs/reference.md) |
-| Domain language (Connection vs database, read-only invariant) | [`UBIQUITOUS_LANGUAGE.md`](UBIQUITOUS_LANGUAGE.md) |
-| Contributing & the review rubric | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`AGENTS.md`](AGENTS.md) |
-| Architecture decisions (ADRs) | [`docs/adr/`](docs/adr/) |
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, including how to keep
+company information out of a public repository. [`AGENTS.md`](AGENTS.md) holds
+the review rubric, [`UBIQUITOUS_LANGUAGE.md`](UBIQUITOUS_LANGUAGE.md) the terms,
+and [`docs/adr/`](docs/adr/) the decisions. [MIT](LICENSE).

@@ -1,0 +1,17 @@
+{
+  "name": "__NAME__",
+  "version": "__VERSION__",
+  "description": "The SQL Buddy program for __OS__ __CPU__; installed by the sqlbuddy package",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yyx462/sql-buddy.git",
+    "directory": "npm/sqlbuddy"
+  },
+  "os": ["__OS__"],
+  "cpu": ["__CPU__"],
+  "files": ["bin/"],
+  "publishConfig": {
+    "access": "public"
+  }
+}
