@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -176,6 +177,12 @@ func (e *Engine) Query(ctx context.Context, connection, statement string, timeou
 		return nil, err
 	}
 	res, err := e.onLine(ctx, p, budget, statement)
+	if err != nil && e.reopenAfterTunnel(ctx, p, err) {
+		if reopened, reopenErr := e.poolFor(connection); reopenErr == nil {
+			p = reopened
+			res, err = e.onLine(ctx, p, budget, statement)
+		}
+	}
 	if err != nil {
 		stage, cause := StageStatement, err
 		var attempt *attemptError
@@ -281,6 +288,48 @@ func (e *Engine) stopOnServer(p *pool, serverConnectionID int64) {
 	if err := p.d.abort(ctx, serverConnectionID); err != nil {
 		e.log.Warn("could not stop the statement on the database", "connection", p.t.name, "error", e.redact.clean(err.Error()))
 	}
+}
+
+const (
+	tunnelTool      = "db-tunnel"
+	tunnelUpTimeout = 45 * time.Second
+)
+
+func (e *Engine) reopenAfterTunnel(ctx context.Context, p *pool, err error) bool {
+	var attempt *attemptError
+	if !errors.As(err, &attempt) || attempt.stage != StageConnect {
+		return false
+	}
+	if kind, _, _ := classify(attempt.err); kind != KindTransport || !p.t.autoUp || p.t.tunnel != tunnelOwnedByDBTunnel {
+		return false
+	}
+	if !e.bringUp(ctx, &p.t) {
+		return false
+	}
+	e.mu.Lock()
+	if e.pools[p.t.section] == p {
+		delete(e.pools, p.t.section)
+	}
+	e.mu.Unlock()
+	go p.close()
+	return true
+}
+
+func (e *Engine) bringUp(ctx context.Context, t *target) bool {
+	tool, err := exec.LookPath(tunnelTool)
+	if err != nil {
+		e.log.Warn("tunnel_auto_up is set but db-tunnel is not on PATH", "connection", t.name)
+		return false
+	}
+	runCtx, cancel := context.WithTimeout(ctx, tunnelUpTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, tool, "up", t.section).CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			e.log.Info("db-tunnel up "+t.section, "report", e.redact.clean(line))
+		}
+	}
+	return err == nil
 }
 
 func failedAtPing(err error) bool {

@@ -58,6 +58,14 @@ func (s *Server) record(row LogRow) {
 	}
 }
 
+func AppendLog(dir string, row LogRow) error {
+	if row.At.IsZero() {
+		row.At = time.Now().UTC()
+	}
+	prunedOn := ""
+	return appendLog(dir, row, row.At, LogRetentionDays, &prunedOn)
+}
+
 func appendLog(dir string, row LogRow, now time.Time, keepDays int, prunedOn *string) error {
 	line, err := json.Marshal(row)
 	if err != nil {
