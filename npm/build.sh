@@ -5,12 +5,12 @@
 set -euo pipefail
 
 version="$1"
-out="$2"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$2"
+out="$(cd "$2" && pwd)"
 main="$out/sqlbuddy"
 
 rm -rf "$out/sqlbuddy" "$out"/sqlbuddy-*
-mkdir -p "$out"
 
 for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   goos="${target%/*}"
