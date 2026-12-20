@@ -123,7 +123,7 @@ func TestARefusedTunnelPortIsATransportErrorNamingTheTunnelCommand(t *testing.T)
 		if fail.Kind != KindTransport {
 			t.Fatalf("%s: kind = %s, message = %q", conn, fail.Kind, fail.Message)
 		}
-		if !strings.Contains(fail.Message, "connection refused") || fail.Address != fmt.Sprintf("127.0.0.1:%d", port) {
+		if fail.Message != fmt.Sprintf("nothing answers at 127.0.0.1:%d", port) {
 			t.Fatalf("%s: message = %q, address = %q", conn, fail.Message, fail.Address)
 		}
 		if !strings.Contains(fail.Hint, "db-tunnel status "+conn) || !strings.Contains(fail.Hint, "db-tunnel up "+conn) {

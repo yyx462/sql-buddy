@@ -228,7 +228,7 @@ type failureBody struct {
 	Kind       string  `json:"kind,omitempty"`
 	Hint       string  `json:"hint,omitempty"`
 	Status     string  `json:"status,omitempty"`
-	ElapsedMS  float64 `json:"elapsed_ms,omitempty"`
+	ElapsedMS  float64 `json:"elapsed_ms"`
 }
 
 func (s *Server) failureBody(connection string, start time.Time, err error) failureBody {

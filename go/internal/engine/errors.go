@@ -108,6 +108,9 @@ func (e *Engine) failure(ctx context.Context, t *target, stage Stage, err error,
 		out.Code = clickHouseMemoryLimitCode
 	}
 	out.Message = e.redact.clean(failureMessage(kind, stage, err, e.waited(kind, stage, ctx, budget), maxOpen))
+	if kind == KindTransport && stage == StageConnect && t.port > 0 {
+		out.Message = "nothing answers at " + t.addr()
+	}
 	out.Hint = hintFor(out, t)
 	return out
 }
@@ -201,6 +204,10 @@ func classify(err error) (Kind, int, bool) {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return KindTimeout, 0, false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return KindTransport, 0, false
 	}
 	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return KindTransport, 0, false
