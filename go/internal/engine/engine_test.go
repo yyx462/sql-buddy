@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -633,6 +634,9 @@ func tunnelStandIn(t *testing.T) (dir, record string) {
 }
 
 func TestTunnelAutoUpRunsDBTunnelOnceAndRetries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the db-tunnel stand-in below is a POSIX shell script")
+	}
 	_, record := tunnelStandIn(t)
 	ini := filepath.Join(t.TempDir(), "db.ini")
 	os.WriteFile(ini, []byte(fmt.Sprintf(
