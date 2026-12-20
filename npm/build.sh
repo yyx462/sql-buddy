@@ -19,7 +19,7 @@ for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 wi
   [ "$arch" = "amd64" ] && npm_arch="x64"
   npm_os="$goos"
   [ "$goos" = "windows" ] && npm_os="win32"
-  name="sqlbuddy-$goos-$arch"
+  name="sqlbuddy-$goos-$npm_arch"
   program="$out/$name/bin/sql-buddy"
   [ "$goos" = "windows" ] && program="$out/$name/bin/sql-buddy.exe"
 
@@ -30,7 +30,7 @@ for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 wi
   sed -e "s/__NAME__/$name/" -e "s/__VERSION__/$version/" -e "s/__OS__/$npm_os/" -e "s/__CPU__/$npm_arch/" \
     "$root/npm/platform-package.json" > "$out/$name/package.json"
 
-  archive="$out/sql-buddy-$goos-$arch.zip"
+  archive="$out/sql-buddy-$goos-$npm_arch.zip"
   rm -f "$archive"
   (cd "$out/$name/bin" && zip -q -j -9 "$archive" "$(basename "$program")")
 done
@@ -42,6 +42,10 @@ sed -E -e "s/(\"version\": )\"[^\"]*\"/\1\"$version\"/" \
 cp "$root/npm/sqlbuddy/bin/sqlbuddy.js" "$main/bin/sqlbuddy.js"
 cp "$root/go/internal/agentguide/AGENTS.md" "$main/AGENTS.md"
 cp "$root/npm/README.md" "$main/README.md"
+
+for dep in $(node -p "Object.keys(require('$main/package.json').optionalDependencies).join(' ')"); do
+  [ -f "$out/$dep/package.json" ] || { echo "built packages do not match the launcher: $dep is missing" >&2; exit 1; }
+done
 
 (cd "$out" && sha256sum sql-buddy-*.zip sqlbuddy-*/bin/* 2>/dev/null > SHA256SUMS || shasum -a 256 sql-buddy-*.zip sqlbuddy-*/bin/* > SHA256SUMS)
 

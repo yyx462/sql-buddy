@@ -64,7 +64,7 @@ jobs:
       - name: Install the packages and run the program
         shell: bash
         run: |
-          p="$(node -p "process.platform + '-' + (process.arch === 'x64' ? 'amd64' : process.arch)")"
+          p="$(node -p "(process.platform === 'win32' ? 'windows' : process.platform) + '-' + process.arch")"
           npm install -g --no-audit --no-fund "$PWD/dist/sqlbuddy-${p}-${VERSION}.tgz" "$PWD/dist/sqlbuddy-${VERSION}.tgz"
           test "$(sql-buddy version)" = "$VERSION"
           sql-buddy agents | head -1
