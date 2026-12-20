@@ -19,6 +19,10 @@ SQL Buddy runs **locally** (a small Python program, not a cloud service). It
 
 ---
 
+> **New: SQL Buddy v2 (Go).** One binary, one time budget per call that the
+> database enforces, pooled connections, and no ssh of its own. It reads the
+> same `db.ini`. See [docs/v2.md](docs/v2.md).
+
 ## Prerequisites
 
 - **Python 3.11+** — `python3 --version`

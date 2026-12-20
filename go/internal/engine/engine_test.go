@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -616,6 +617,67 @@ func TestOnlyAStatementWithItsOwnSettingsClauseIsLeftUnlocked(t *testing.T) {
 		if got := SettingsClauseAt(statement) >= 0; got != want {
 			t.Errorf("SettingsClauseAt(%q) = %d, want a clause: %v", statement, SettingsClauseAt(statement), want)
 		}
+	}
+}
+
+func tunnelStandIn(t *testing.T) (dir, record string) {
+	t.Helper()
+	dir = t.TempDir()
+	record = filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho \"$@\" >> \"" + record + "\"\necho \"ck-refused: up\"\n"
+	if err := os.WriteFile(filepath.Join(dir, tunnelTool), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir, record
+}
+
+func TestTunnelAutoUpRunsDBTunnelOnceAndRetries(t *testing.T) {
+	_, record := tunnelStandIn(t)
+	ini := filepath.Join(t.TempDir(), "db.ini")
+	os.WriteFile(ini, []byte(fmt.Sprintf(
+		"[ck-refused]\ntype = clickhouse\nhost = db.example\npersistent_port = %d\ntunnel_auto_up = true\n", freePort(t))), 0o600)
+	e := New(ini, fastOptions())
+	s := newStubState()
+	opens := 0
+	e.open = func(tg target, o *Options) (dialect, *sql.DB, error) {
+		opens++
+		if opens == 1 {
+			return openClickHouse(tg, o)
+		}
+		db := sql.OpenDB(stubConnector{s})
+		db.SetMaxOpenConns(tg.maxPool)
+		db.SetMaxIdleConns(tg.pool)
+		return &stubDialect{s: s}, db, nil
+	}
+	defer e.Close()
+	res, err := e.Query(context.Background(), "ck-refused", "SELECT 1", 0)
+	if err != nil {
+		t.Fatalf("the retry after db-tunnel up did not succeed: %v", err)
+	}
+	if res.RowCount != 2 || opens != 2 {
+		t.Fatalf("rows = %d, pools opened = %d; want 2 and 2", res.RowCount, opens)
+	}
+	calls, _ := os.ReadFile(record)
+	if string(calls) != "up ck-refused\n" {
+		t.Fatalf("db-tunnel was called as %q; want exactly once with the section name", calls)
+	}
+}
+
+func TestWithoutTunnelAutoUpTheRefusedTunnelStaysAnError(t *testing.T) {
+	_, record := tunnelStandIn(t)
+	ini := filepath.Join(t.TempDir(), "db.ini")
+	os.WriteFile(ini, []byte(fmt.Sprintf(
+		"[ck-refused]\ntype = clickhouse\nhost = db.example\npersistent_port = %d\n", freePort(t))), 0o600)
+	e := New(ini, fastOptions())
+	defer e.Close()
+	_, err := e.Query(context.Background(), "ck-refused", "SELECT 1", 0)
+	var fail *Error
+	if !errors.As(err, &fail) || fail.Kind != KindTransport || !strings.Contains(fail.Hint, "db-tunnel up ck-refused") {
+		t.Fatalf("got %v, want a transport error naming the command", err)
+	}
+	if _, statErr := os.Stat(record); !os.IsNotExist(statErr) {
+		t.Fatal("db-tunnel must not run unless tunnel_auto_up is set")
 	}
 }
 
