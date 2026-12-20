@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           p="$(node -p "process.platform + '-' + (process.arch === 'x64' ? 'amd64' : process.arch)")"
-          npm install -g --no-audit --no-fund "dist/sqlbuddy-${p}-${VERSION}.tgz" "dist/sqlbuddy-${VERSION}.tgz"
+          npm install -g --no-audit --no-fund "$PWD/dist/sqlbuddy-${p}-${VERSION}.tgz" "$PWD/dist/sqlbuddy-${VERSION}.tgz"
           test "$(sql-buddy version)" = "$VERSION"
           sql-buddy agents | head -1
 
@@ -102,7 +102,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for tgz in dist/*.tgz; do
+          for tgz in "$PWD"/dist/*.tgz; do
             npm publish --access public --no-fund "$tgz"
           done
       - name: GitHub release
