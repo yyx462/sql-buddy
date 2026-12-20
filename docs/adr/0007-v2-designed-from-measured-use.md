@@ -94,6 +94,21 @@ Chosen by the owner over 45/300 and 30/120.
 - A cancellation (MCP `notifications/cancelled`, a closed HTTP request)
   cancels the same context. Each request runs on its own goroutine, so one
   waiting call delays nothing else.
+- **A connect attempt is bounded by a 10 s hello timeout as well**, so on a
+  dead tunnel a call returns after the shorter of its budget and 10 s. The
+  ClickHouse driver reads the first hello under its own dial timeout, not
+  under the caller's context (measured against a listener that never
+  answers), so the engine wraps every connect in its own deadline.
+- **A cancel must be handed to MySQL explicitly.** MySQL notices a vanished
+  client late: measured, a cancelled statement was still running on the
+  server 5 s later. When a caller abandons a statement the engine therefore
+  sends `KILL QUERY <id>` for that line's own connection id over a second
+  line; measured afterwards, nothing is running 1.1 s after the cancel.
+  ClickHouse stops a statement as soon as the client disconnects (measured:
+  nothing running 1.4 s after). The `KILL QUERY` is the one internal
+  statement that does not cross the Locked layer — it carries only a number
+  the server gave the engine, and MySQL lets an account stop only its own
+  threads. Reviewers treat it as Tier-1 sensitive.
 - **Known cost:** the agent host's direct-call timeout is also 60 s. At the
   same value the agent may see the host's empty timeout instead of the
   tool's hint. The host's Code Mode calls ran past 1,000 s, so the hint
@@ -110,9 +125,14 @@ Chosen by the owner over 16/64 and over no cap.
   32 absorbs bursts. Twenty-four parallel statements all run; the 33rd waits
   on its own deadline and then gets a pool-busy error.
 - **Checked before use:** a pooled line is pinged with a 3 s bound; a line
-  that fails is dropped and replaced once. Today's tool has no cap at all —
-  seven copies of one 107 s statement hit the same Connection in the same
-  second.
+  that fails is dropped and replaced once. On MySQL that ping also reads the
+  line's connection id, the number a later cancel needs. On ClickHouse the
+  driver health-checks every reused line itself and replaces a bad one.
+  Today's tool has no cap at all — seven copies of one 107 s statement hit
+  the same Connection in the same second.
+- **Session state never passes between callers.** A statement that changes
+  it — `USE`, a user variable — runs, then its line is closed instead of
+  returned to the pool.
 
 ### D4 — The Go tool opens no ssh
 
@@ -156,11 +176,21 @@ tool's caches.
 
 ### D7 — The Locked layer unchanged, plus a third lock
 
-The stage-1 guard stands as ported. On top of it each connection asks the
-database for its read-only mode — ClickHouse `readonly=1`, MySQL
-`transaction_read_only=ON` — after the live gate proves a statement still
-runs with `max_execution_time` beside it. The read-only database user
-remains the backstop, as in ADR 0006.
+The stage-1 guard stands as ported. On top of it the engine asks the
+database for its read-only mode, and the live gate proves a statement still
+runs with `max_execution_time` beside it on both engines:
+
+- **MySQL:** every new line sets `transaction_read_only = ON`.
+- **ClickHouse:** every statement is sent with `readonly=1` — except one
+  that carries a `SETTINGS` clause of its own. The server rejects such a
+  clause on a read-only line (measured: "Cannot modify 'max_block_size'
+  setting in readonly mode"), and 315 of the 2,145 recorded ClickHouse
+  queries (15%) carry one, `max_execution_time` most often. For those the
+  Locked layer and the read-only database user remain the backstop, exactly
+  as in ADR 0006. A server without either variable still connects; the
+  engine stops asking for it.
+
+The read-only database user remains the backstop everywhere.
 
 ### D8 — The tool measures itself
 
@@ -192,9 +222,13 @@ Replaces ADR 0006 stages 2–5. Each stage is its own PR with its own tests.
   the owner's choice — so identical heavy statements still run once per
   session; one extra round trip per call for the pre-use ping (D3), measured
   at the live gate.
-- **The stage-1 packages change once:** `internal/security` gains one
-  exported function to register a Connection's password as a redaction
-  value, so a driver error can never carry it.
+- **The stage-1 packages are unchanged.** The engine redacts each
+  Connection's password out of every error itself.
+- **The module now needs Go 1.26:** the official ClickHouse driver requires
+  it.
+- **A broken edit of db.ini never takes the daemon down.** It keeps the last
+  good copy and logs the parse error by line number; a tool started with no
+  good copy reports it.
 - **ADR 0006's known guard gaps stay open until v2-4:** a `WITH`-prefixed
   DML, stacked statements, and the incomplete Write-keyword list. The
   read-only database user is the backstop meanwhile.
