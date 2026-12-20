@@ -155,6 +155,7 @@ database = myapp
 | `user` | connection | yes | A read-only database user. Ask your DBA. |
 | `password` | connection | yes | That user's password. |
 | `database` | connection | ClickHouse | The default database to query (the namespace tables live in). |
+| `handshake_timeout` | connection | no | Seconds the database's first reply may take (default 15). A dead or half-open tunnel fails here with an error instead of hanging. The other timeout keys: [reference.md](reference.md#configuration-reference). |
 | `host` | `[ssh:*]` | yes | The bastion/jump-host you SSH into. |
 | `port` | `[ssh:*]` | no | SSH port (default 22). |
 | `user` | `[ssh:*]` | yes | SSH login user on the bastion. |

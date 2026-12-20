@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from db_query import (
     CONFIG_FILE,
     check_connection_query,
-    clean_db_error,
+    error_payload,
     execute_limit_query,
     explain_query,
     find_table_query,
@@ -68,38 +68,13 @@ if not os.path.exists(CONFIG_FILE):
     )
 
 
-# --- agent-friendly error hints -------------------------------------------
-# Tools return JSON. On failure we add `connection` (which endpoint failed) and
-# `hint` (the next action an agent should take) so agents can react programmably.
-
-def _hint_for(exc, connection: str | None = None) -> dict:
-    """Map an exception to an actionable hint dict (possibly empty)."""
-    msg = str(exc)
-    low = msg.lower()
-    cls = exc.__class__.__name__
-    if isinstance(exc, AssertionError):
-        return {"hint": "Only SELECT/SHOW/DESCRIBE/EXPLAIN/USE/WITH/EXISTS are allowed (read-only)."}
-    if isinstance(exc, PermissionError):
-        return {"hint": "Write operations are blocked by design - sql-buddy is read-only."}
-    if 'no section' in low or 'unknown connection' in low or cls == 'AttributeError':
-        return {"hint": f"Unknown connection '{connection}'. Call list_connections to list valid names."}
-    if any(k in low for k in ('refused', 'timed out', 'timeout', 'connect', 'socket',
-                              ' eof', 'closed', 'tunnel')):
-        return {"hint": "Transport/connection error. Call check_connection to confirm; in External "
-                        "tunnel mode the user's SSH tunnel may be down. Call list_connections to verify config."}
-    if any(k in low for k in ('access denied', 'authentication', 'auth', 'password', 'login')):
-        return {"hint": "DB authentication failed - ask the user to check user/password in db.ini."}
-    if 'table' in low and any(k in low for k in ('exist', 'not found', 'unknown')):
-        return {"hint": "Table not found on this connection. Call find_table to locate it across all connections."}
-    return {}
-
+# --- agent-friendly error JSON --------------------------------------------
+# A tool that lets its exception escape gets `error` + `connection` + `hint`
+# here; the `*_query` functions that catch it themselves build the same payload
+# in db_query.error_payload, so every tool fails the same shape.
 
 def _error_json(exc, connection: str | None = None) -> str:
-    payload = {"error": clean_db_error(str(exc))}
-    if connection:
-        payload["connection"] = connection
-    payload.update(_hint_for(exc, connection))
-    return json.dumps(payload, default=str)
+    return json.dumps(error_payload(exc, connection), default=str)
 
 
 mcp = FastMCP("sql-buddy", instructions=(
@@ -110,7 +85,9 @@ mcp = FastMCP("sql-buddy", instructions=(
     "`get_history` (past queries), `explain` (EXPLAIN plan + cost), `check_connection` (ping one connection). "
     "`connection` names a db.ini section (e.g. 'ck'); `database` in list_tables names a table namespace inside that server. "
     "LIMIT is auto-added for SELECT/WITH (default 10, max 2000) - write an explicit `LIMIT N` (up to 2000) for more rows. "
-    "Error recovery playbook: on a connection/transport error, call `check_connection` then `list_connections` to verify the name; "
+    "Error recovery playbook: on a connection/transport error, follow the `hint` - it names the tunnel "
+    "check (`db-tunnel status <connection>`, then `db-tunnel up <connection>` if it is down); a down or "
+    "half-open tunnel is the usual cause, and it fails within seconds rather than hanging; "
     "if a table is missing on a guessed connection, call `find_table` and re-query the top match's `connection`+`qualified_name`; "
     "a 'write blocked' error is expected (read-only). Every error JSON includes a `hint` field with the suggested next action - follow it. "
     "Tunnels: sql-buddy either opens its own SSH tunnel (Auto mode) or expects one the user runs externally (External mode). "
@@ -161,12 +138,13 @@ def check_connection(connection: str = DEFAULT_CONNECTION) -> str:
     {connection, status:'error', error, hint} on failure. Use this to diagnose
     tunnel/connectivity problems before running real queries, or to confirm a
     setup change. In External tunnel mode, an error usually means the user's
-    SSH tunnel is down."""
+    SSH tunnel is down. A down or half-open tunnel fails within the handshake
+    bound (15 s by default), never by hanging."""
     try:
         return check_connection_query(connection)
     except Exception as e:
-        payload = {"connection": connection, "status": "error", "error": clean_db_error(str(e))}
-        payload.update(_hint_for(e, connection))
+        payload = {"connection": connection, "status": "error"}
+        payload.update(error_payload(e, connection))
         return json.dumps(payload, default=str)
 
 

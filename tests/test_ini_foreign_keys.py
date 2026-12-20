@@ -20,6 +20,32 @@ from clickhouse_driver.connection import Connection
 from connections.manager import DBManager
 
 
+class _Offline:
+    """What _create_* touches after construction — the driver handshake and
+    its timeouts — without a network."""
+
+    class _Socket:
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+    class _Connection:
+        def __init__(self):
+            self.socket = _Offline._Socket()
+            self.send_receive_timeout = None
+
+        def connect(self):
+            self.socket.settimeout(self.send_receive_timeout)
+
+    def __init__(self):
+        self.connection = _Offline._Connection()
+        self.connections = []      # alt_hosts; none in these sections
+        self._read_timeout = None
+        self._sock = _Offline._Socket()
+
+    def get_connection(self):
+        return self.connection
+
+
 def _bind(real_callable, *prefix):
     """Stand-in for the driver constructor: strict as the real one, no network.
 
@@ -30,7 +56,7 @@ def _bind(real_callable, *prefix):
 
     def strict(*args, **kw):
         sig.bind(*prefix, *args, **kw)
-        return object()
+        return _Offline()
 
     return staticmethod(strict)
 
@@ -78,7 +104,7 @@ def test_clickhouse_keeps_driver_keys(manager, monkeypatch):
 
     def record(**kw):
         seen.update(kw)
-        return object()
+        return _Offline()
 
     monkeypatch.setattr("connections.manager.Client", record)
     manager._create_clickhouse_client("ck")

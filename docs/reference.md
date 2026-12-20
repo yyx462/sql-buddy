@@ -17,7 +17,7 @@ troubleshooting matrix, and the full security model. For step-by-step setup see
 | `get_info(table_name, connection)` | Get row count, indexes (MySQL) / partitions (ClickHouse). Cached 3 days. |
 | `list_tables(connection, database?, like?)` | List tables; always pass `like` to search server-side (fast). |
 | `list_connections()` | Discover available connections from `db.ini`. |
-| `check_connection(connection)` | **Ping one connection** (`SELECT 1` round-trip). Returns `{status:'ok', latency_ms}` or `{status:'error', hint}`. Use to diagnose a dead tunnel/conn before running real queries. |
+| `check_connection(connection)` | **Ping one connection** (`SELECT 1` round-trip). Returns `{status:'ok', latency_ms}` or `{status:'error', error, hint}`. A dead tunnel answers with an error inside `handshake_timeout` - it never hangs. |
 | `get_history(connection, table_name?)` | Past query execution history, optionally filtered by table. |
 | `explain(sql, connection)` | Run `EXPLAIN`; returns plan + cost estimates. |
 
@@ -26,9 +26,10 @@ All tools are **read-only**. `connection` names a `db.ini` section; `database`
 
 **Errors are agent-actionable** — every error JSON includes the `connection`
 that failed (when relevant) and a `hint` with the suggested next action: unknown
-connection -> `list_connections`; transport error -> `check_connection` (in
-External tunnel mode, the user's SSH tunnel may be down); missing table ->
-`find_table`. Read and follow the `hint`.
+connection -> `list_connections`; transport error -> check the tunnel with
+`db-tunnel status <connection>` and bring it up with `db-tunnel up <connection>`
+when it is down (in External tunnel mode, the tunnel the user runs may be
+down); missing table -> `find_table`. Read and follow the `hint`.
 
 ---
 
@@ -39,6 +40,24 @@ External tunnel mode, the user's SSH tunnel may be down); missing table ->
 | `SQL_BUDDY_DEFAULT_CONNECTION` | `ck` | Connection used when a tool's `connection` arg is omitted. |
 | `SQL_BUDDY_RESOURCES` | *(unset)* | Optional JSON `{connection: [table, ...]}` exposing selected table schemas as MCP resources. Advanced. |
 | `DB_QUERY_HISTORY_DIR` | `./database` | Where query history + caches are stored. |
+
+**Timeouts (per `db.ini` section, seconds).** Every tool call opens a fresh
+connection, so the first hello to the database is bounded on its own; queries
+keep the long read timeout.
+
+| Key | Default | Covers |
+|-----|---------|--------|
+| `connect_timeout` | `10` | The TCP connect. |
+| `handshake_timeout` | `15` | The first reply once TCP is up (the driver handshake). Fractions of a second are allowed. Never above the read timeout, so the hello cannot outlast a query. |
+| `read_timeout` (MySQL) / `send_receive_timeout` (ClickHouse) | `900` | Waiting for query results and lock waits. |
+| `write_timeout` (MySQL) | `900` | Sending a query. |
+
+On a tunnel whose local port accepts but whose ssh connection is half-dead,
+the hello never gets its reply; the call fails inside `handshake_timeout`
+with a transport error instead of waiting `read_timeout` - 15 s by default,
+25 s at the very worst (a TCP connect that uses all of `connect_timeout` and
+then a silent hello). One limit: a reconnect inside a single call (tunnel
+dying between hello and query) waits under the read timeout again.
 
 ```
 .mcp.json                             # project-scope MCP client config (uv run server.py)
@@ -60,6 +79,13 @@ changed, or `local_port` already in use. Test the SSH leg manually:
 **"Connection refused" / "timed out"** -> the tunnel came up but the DB target
 is wrong. `remote_host`/`remote_port` must be the DB's address **as seen from
 the bastion**, not your laptop.
+
+**A tool returns a transport error after ~15 s** -> the tunnel is down or
+half-open: its local port accepts but nothing answers. The error's `hint`
+names the way out: `db-tunnel status <connection>`, then `db-tunnel up
+<connection>` if it is down, then retry (where that CLI is not installed,
+whatever runs the tunnel). Raise `handshake_timeout` only for a genuinely
+slow first hop.
 
 **"Unknown connection" / wrong connection used** -> the `connection` name must
 match a `[section]` in `db.ini`. Run `list_connections()`. Check

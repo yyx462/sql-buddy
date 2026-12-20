@@ -492,11 +492,29 @@ def test_load_auto_detects_config_edits_without_reload(tmp_path, fake_ssh):
 # --- DBManager glue: tunneled sections ---------------------------------------
 
 class _Capture:
-    """Records constructor kwargs; never touches a network."""
+    """Records constructor kwargs and absorbs the handshake steps that follow
+    it; never touches a network."""
+
+    class _Socket:
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+    class _Connection:
+        def __init__(self):
+            self.socket = _Capture._Socket()
+            self.send_receive_timeout = None
+
+        def connect(self):
+            self.socket.settimeout(self.send_receive_timeout)
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.closed = False
+        self.connection = _Capture._Connection()
+        self.connections = []      # alt_hosts; none in these sections
+
+    def get_connection(self):
+        return self.connection
 
     def disconnect(self):
         self.closed = True
@@ -559,11 +577,13 @@ def test_tunneled_client_cached_until_tunnel_generation_bumps(tunneled_dbmanager
     assert tm.generation("bastion") == 2
 
 
-def test_locked_manager_wraps_tunneled_client(tunneled_dbmanager):
+def test_locked_manager_wraps_tunneled_client(tunneled_dbmanager, monkeypatch):
     from connections.wrappers import LockedClickHouseClient
+    monkeypatch.setattr("connections.manager.Client", _Capture)
     m, _ = tunneled_dbmanager
     client = m.ck_tunneled
     assert isinstance(client, LockedClickHouseClient)
+    assert isinstance(client._wrapped, _Capture)
 
 
 def test_getattr_unknown_section_raises(tmp_path):

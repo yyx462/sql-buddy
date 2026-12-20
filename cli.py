@@ -460,16 +460,19 @@ def _sanitize_detail(text: str) -> str:
         return _redact_secrets(text)
 
 
-def _live_hint(msg: str) -> str:
-    """Actionable hint for a live-Connection failure. Mirrors server._hint_for
-    without coupling doctor to the MCP runtime. Always sanitized."""
+def _live_hint(msg: str, connection: str | None = None) -> str:
+    """Actionable hint for a live-Connection failure. Mirrors
+    db_query.error_hint without coupling doctor to the MCP runtime. Always
+    sanitized."""
     msg = _sanitize_detail(msg)
     low = msg.lower()
     if any(k in low for k in ("refused", "timed out", "timeout", "tunnel",
                               "connect", "socket", " eof", "closed")):
-        return (f"{msg} | hint: transport/tunnel error — in External mode the "
-                "user's tunnel may be down; in Auto mode check remote_host/"
-                "remote_port (the DB as seen from the bastion)")
+        target = (connection or "").replace("_", "-") or "<connection>"
+        return (f"{msg} | hint: transport/tunnel error, usually an SSH tunnel that is "
+                f"down or half-open — check it with db-tunnel status {target}, bring it "
+                f"up with db-tunnel up {target} if it is down; in Auto mode check "
+                "remote_host/remote_port (the DB as seen from the bastion)")
     if any(k in low for k in ("access denied", "authentication", "auth",
                               "password", "login")):
         return f"{msg} | hint: DB auth failed — check user/password in db.ini"
@@ -496,7 +499,7 @@ def _check_connection_live(name: str) -> tuple[str, str, str]:
         err = _sanitize_detail(str(res.get("error") or res))
         return (f"connection [{name}] error", "fail", err)
     except Exception as e:
-        return (f"connection [{name}] error", "fail", _live_hint(str(e)))
+        return (f"connection [{name}] error", "fail", _live_hint(str(e), name))
 
 
 def doctor(connect: bool = False) -> int:
