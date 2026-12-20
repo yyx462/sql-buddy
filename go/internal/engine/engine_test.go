@@ -393,6 +393,25 @@ func TestAStatementThatNeverStartedIsNotKilled(t *testing.T) {
 	}
 }
 
+func TestSanitizeMasksConnectionPasswordsAndEnvironmentSecrets(t *testing.T) {
+	e, _, _ := newStubEngine(t, stubINI, fastOptions())
+	if _, err := e.Query(context.Background(), "ck-one", "SELECT 1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Sanitize("login stub-password-1 as reader"); got != "login *** as reader" {
+		t.Fatalf("Sanitize = %q", got)
+	}
+	if got := e.Sanitize("stub-password-2 was never loaded"); got != "stub-password-2 was never loaded" {
+		t.Fatalf("a password from a section never used = %q", got)
+	}
+	if _, err := e.Query(context.Background(), "db-two", "SELECT 1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Sanitize("stub-password-2 now"); got != "*** now" {
+		t.Fatalf("Sanitize after a second Connection = %q", got)
+	}
+}
+
 func TestACallCancelledByTheCallerReturnsAtOnce(t *testing.T) {
 	e, s, _ := newStubEngine(t, stubINI, fastOptions())
 	s.mu.Lock()

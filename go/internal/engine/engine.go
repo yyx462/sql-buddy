@@ -147,6 +147,8 @@ func New(cfgPath string, opts Options) *Engine {
 
 func (e *Engine) Options() Options { return e.opts }
 
+func (e *Engine) Sanitize(text string) string { return e.redact.clean(text) }
+
 func (e *Engine) Budget(timeout time.Duration) time.Duration {
 	if timeout <= 0 {
 		return e.opts.DefaultTimeout
