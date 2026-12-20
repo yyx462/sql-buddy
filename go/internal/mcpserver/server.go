@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/yyx462/sql-buddy/go/internal/agentguide"
 	"github.com/yyx462/sql-buddy/go/internal/tools"
 )
 
@@ -19,7 +20,8 @@ const Instructions = "Read-only access to MySQL and ClickHouse for AI agents. " 
 	"A failure returns JSON with error, kind and hint: follow the hint. timeout: narrow the statement or raise timeout_s. " +
 	"pool_busy: retry. transport: the tunnel is down, run db-tunnel status <connection>. missing_table: call find_table. " +
 	"unknown_column: call get_table_definition. auth: ask the user to check db.ini. blocked: the statement is a write. " +
-	"Name a connection as list_connections_tool prints it, and a table as database.table."
+	"Name a connection as list_connections_tool prints it, and a table as database.table. " +
+	"If no connection works yet, open the `setup` prompt (or run `sql-buddy agents` in a shell): it says what to ask the user and how to write db.ini with `sql-buddy init --json-stdin`."
 
 var descriptions = map[string]string{
 	"query":                 "Run one read-only SQL statement. Returns compact JSON: columns, rows, row_count, elapsed_ms. LIMIT is added when missing (10 rows, 2000 at most).",
@@ -102,6 +104,13 @@ func New(t *tools.Server, version string, logger *slog.Logger) *mcp.Server {
 	add(server, logger, "explain", func(ctx context.Context, in explainInput) string {
 		return t.Explain(ctx, in.SQL, in.Connection, seconds(in.TimeoutS))
 	})
+	server.AddPrompt(&mcp.Prompt{Name: "setup",
+		Description: "Walk an agent through giving the user a working connection: what to ask, how to write db.ini, how to check it."},
+		func(context.Context, *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			return &mcp.GetPromptResult{Description: "Set up SQL Buddy", Messages: []*mcp.PromptMessage{
+				{Role: "user", Content: &mcp.TextContent{Text: agentguide.Text}},
+			}}, nil
+		})
 	return server
 }
 

@@ -28,7 +28,25 @@ permissions:
   contents: read
 
 jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.check.outputs.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        name: Only a tag that matches pyproject.toml is a Python release
+        run: |
+          v="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          if [ "${{ github.ref_name }}" = "v$v" ]; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+            echo "tag ${{ github.ref_name }} is not the Python version $v; skipping"
+          fi
   build:
+    needs: tag
+    if: needs.tag.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +64,8 @@ jobs:
           path: dist/
 
   publish:
-    needs: build
+    needs: [tag, build]
+    if: needs.tag.outputs.python == 'true'
     runs-on: ubuntu-latest
     # Must match the Environment name configured on the PyPI trusted publisher.
     environment: release
@@ -67,7 +86,8 @@ jobs:
     # Once PyPI is live, publish a GitHub Release page with auto-generated notes
     # (commits/PRs since the previous release tag). Idempotent: skips if a
     # release for this tag already exists (e.g. on a workflow re-run).
-    needs: publish
+    needs: [tag, publish]
+    if: needs.tag.outputs.python == 'true'
     runs-on: ubuntu-latest
     permissions:
       # Creating a release is a write to repo contents.

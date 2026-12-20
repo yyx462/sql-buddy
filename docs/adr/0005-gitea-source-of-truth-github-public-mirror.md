@@ -36,6 +36,16 @@ of both hosts and the sync mechanism, so nobody has to re-derive it.
    snapshots. Tags `v*` are the exception: they point at the real commits and
    are what the release workflow builds from. Do not "fix" the divergence by
    force-pushing full history to GitHub master.
+   **Updated 2026-12-21.** Point 2 no longer holds as written: since December
+   the full development history is pushed to GitHub master, not a squashed
+   snapshot. The owner's decision is to keep one history on both hosts and to
+   remove company information from it instead: the internal git hostname, four
+   database account names and the example host numbers were replaced in every
+   commit with `git filter-repo --replace-text`, and both hosts were
+   force-pushed. New commits must keep to `CONTRIBUTING.md`'s placeholder
+   table. The Go tool (ADR 0006, ADR 0007) releases from the same tags: a tag
+   whose version matches `npm/sqlbuddy/package.json` publishes the binaries and
+   the npm packages; a tag matching `pyproject.toml` publishes to PyPI.
 3. **Release flow** (unchanged from ADR 0003): bump `_version.py` on Gitea
    master → tag `vX.Y.Z` → `git push --tags` (fan-out delivers the tag to
    GitHub) → `release.yml` publishes to PyPI as `sqlbuddy-nwi` via Trusted

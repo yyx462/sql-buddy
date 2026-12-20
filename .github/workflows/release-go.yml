@@ -1,0 +1,114 @@
+name: release-go
+
+# Builds the Go tool for every platform, proves each build runs, and on a tag
+# whose version matches npm/sqlbuddy/package.json publishes the npm packages
+# and a GitHub release with the programs (docs/adr/0005).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - id: version
+        name: Decide the version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=0.0.0-dev${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build every platform and pack the npm packages
+        run: npm/build.sh "$VERSION" dist
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: macos-latest, arch: arm64 }
+          - { os: windows-latest, arch: amd64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Install the packages and run the program
+        shell: bash
+        run: |
+          p="$(node -p "process.platform + '-' + (process.arch === 'x64' ? 'amd64' : process.arch)")"
+          npm install -g --no-audit --no-fund "dist/sqlbuddy-${p}-${VERSION}.tgz" "dist/sqlbuddy-${VERSION}.tgz"
+          test "$(sql-buddy version)" = "$VERSION"
+          sql-buddy agents | head -1
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - id: gate
+        name: Only a tag that matches the npm package is a Go release
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          want="$(node -p "require('./npm/sqlbuddy/package.json').version")"
+          if [ "$v" = "$want" ]; then
+            echo "match=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "match=false" >> "$GITHUB_OUTPUT"
+            echo "tag ${GITHUB_REF_NAME} is not the npm version; skipping"
+          fi
+      - name: Publish to npm
+        if: steps.gate.outputs.match == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for tgz in dist/*.tgz; do
+            npm publish --access public --no-fund "$tgz"
+          done
+      - name: GitHub release
+        if: steps.gate.outputs.match == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name}}" dist/*.zip dist/SHA256SUMS \
+            --title "SQL Buddy ${{ github.ref_name }}" --generate-notes

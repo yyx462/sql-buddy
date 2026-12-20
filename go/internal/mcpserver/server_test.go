@@ -119,6 +119,14 @@ func TestTheEightToolsAreListedWithTheirSchemas(t *testing.T) {
 			t.Errorf("tool %q is missing: %v", want, names)
 		}
 	}
+	prompts, err := session.ListPrompts(context.Background(), nil)
+	if err != nil || len(prompts.Prompts) != 1 || prompts.Prompts[0].Name != "setup" {
+		t.Fatalf("prompts = %+v, %v; want the setup guide as a prompt", prompts, err)
+	}
+	guide, err := session.GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "setup"})
+	if err != nil || !strings.Contains(guide.Messages[0].Content.(*mcp.TextContent).Text, "jump host") {
+		t.Fatalf("setup prompt = %v", err)
+	}
 	for _, tool := range list.Tools {
 		if tool.Name != "query" {
 			continue

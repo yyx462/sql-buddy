@@ -207,7 +207,7 @@ def list_tables_tool(connection: str = DEFAULT_CONNECTION, database: str | None 
 def find_table(search: str, limit: int = 10) -> str:
     """Find the table closest to `search` across ALL connections.
 
-    Searches every configured connection (e.g. ck, ck-analytics, ck-prod, db-prod-ro),
+    Searches every configured connection (e.g. ck, mysql, prod-read),
     ranks candidates by name closeness (exact > substring > token > fuzzy), and
     returns each match with `connection`, `database`, `table`, `engine`, `score`,
     `match_type`, and a `qualified_name` (`database.table`) you can drop into SQL.

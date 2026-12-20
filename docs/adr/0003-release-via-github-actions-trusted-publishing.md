@@ -1,6 +1,6 @@
 # Releases publish to PyPI via GitHub Actions + Trusted Publishing (OIDC)
 
-The repo's source of truth is company Gitea (`gitea.example.com`), mirrored to
+The repo's source of truth is the team Gitea (`gitea.example.com`), mirrored to
 GitHub. Releases are cut by pushing a semver git tag, which mirrors
 to GitHub and triggers a GitHub Actions workflow that builds the sdist+wheel
 and publishes to PyPI via Trusted Publishing (OIDC) — no stored PyPI

@@ -30,8 +30,9 @@ import (
 	"github.com/yyx462/sql-buddy/go/internal/tools"
 )
 
+var Version = "2.0.0-dev"
+
 const (
-	Version     = "2.0.0-dev"
 	DefaultHost = "127.0.0.1"
 	DefaultPort = 7801
 	ServerName  = "sql-buddy"
@@ -44,11 +45,13 @@ var commands = []string{
 	"mcp print [--client opencode|claude|stdio]   the config block for an MCP client",
 	"usage [--days N] [--connection NAME] [--tool NAME] [--json]   what was called and how slow",
 	"history [--last N] [--connection NAME]    the newest query log rows",
+	"init                      ask a few questions and write db.ini (--json-stdin to send JSON)",
+	"agents                    print the guide that shows an agent how to set this up",
 	"doctor [--connect]        config, cache, connections; --connect pings each one",
 	"version                   print the version",
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command, rest := "mcp", []string(nil)
 	if len(args) > 0 {
 		command, rest = args[0], args[1:]
@@ -74,6 +77,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runHistory(rest, stdout, stderr)
 	case "doctor":
 		return runDoctor(rest, stdout, stderr)
+	case "init":
+		return runInit(rest, stdin, stdout, stderr)
+	case "agents":
+		return runAgents(stdout)
 	}
 	fmt.Fprintf(stderr, "sql-buddy: unknown command %q\n\n", command)
 	printUsage(stderr)
@@ -357,7 +364,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "config:   %s\n", cfgPath)
 	cfg, err := config.LoadFile(cfgPath)
 	if err != nil {
-		fmt.Fprintf(stdout, "          unusable: %v\n", err)
+		fmt.Fprintf(stdout, "          not usable yet: %v\n", err)
+		fmt.Fprintln(stdout, "next:  sql-buddy init            answer a few questions and write the file")
+		fmt.Fprintln(stdout, "       sql-buddy agents          the guide (what to ask, what a jump host is)")
 		return 1
 	}
 	fmt.Fprintf(stdout, "cache:    %s\n", tools.DefaultDir())
@@ -396,5 +405,5 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
