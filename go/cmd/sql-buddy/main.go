@@ -174,7 +174,7 @@ func launchdUnit(host string, port int) string {
 		program = exe
 	}
 	home, _ := os.UserHomeDir()
-	logPath := filepath.Join(home, "Library", "Logs", "sql-buddy.log")
+	logPath := filepath.ToSlash(home) + "/Library/Logs/sql-buddy.log"
 	field := func(name, value string) string {
 		var escaped strings.Builder
 		_ = xml.EscapeText(&escaped, []byte(value))

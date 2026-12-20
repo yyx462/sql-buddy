@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,10 +36,7 @@ func TestInitWritesAConfigOnlyItsOwnerCanRead(t *testing.T) {
 			t.Errorf("db.ini lacks %q:\n%s", want, content)
 		}
 	}
-	info, _ := os.Stat(filepath.Join(dir, "db.ini"))
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Errorf("db.ini mode = %o; want 600 so only the owner can read the password", mode)
-	}
+	assertOwnerOnly(t, filepath.Join(dir, "db.ini"))
 	for _, printed := range []string{out, errOut} {
 		if strings.Contains(printed, "a-Secret_Passw0rd") || !strings.Contains(out, "doctor --connect") {
 			if printed == out && strings.Contains(printed, "a-Secret_Passw0rd") {
@@ -70,9 +68,7 @@ func TestInitKeepsTheOtherConnectionsAndTightensAnOldFile(t *testing.T) {
 		strings.Contains(content, "old.example") {
 		t.Fatalf("db.ini =\n%s", content)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Fatalf("a world-readable db.ini was left at %o", info.Mode().Perm())
-	}
+	assertOwnerOnly(t, path)
 }
 
 func TestInitRejectsWhatItCannotWriteSafely(t *testing.T) {
@@ -102,5 +98,19 @@ func TestAgentsPrintsTheGuideThatShipsInside(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, "# SQL Buddy: the guide for agents") || !strings.Contains(out, "jump host") ||
 		!strings.Contains(out, "sql-buddy init --json-stdin") || !strings.Contains(out, "CREATE USER") {
 		t.Fatalf("agents: code = %d, %d bytes", code, len(out))
+	}
+}
+
+func assertOwnerOnly(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("%s has mode %o; want 600 so only the owner can read the password", path, mode)
 	}
 }

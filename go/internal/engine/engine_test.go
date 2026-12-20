@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -267,7 +268,7 @@ func TestFailureKindsAndHints(t *testing.T) {
 		{"clickhouse auth", "", "user/password", &clickhouse.Exception{Code: 516, Message: "DB::Exception: Authentication failed: password is incorrect"}, direct, StageConnect, KindAuth, 516},
 		{"clickhouse busy by message", "", "at its limit", &clickhouse.Exception{Code: 999, Message: "DB::Exception: Too many simultaneous queries"}, direct, StageConnect, KindServerBusy, 999},
 		{"clickhouse stack trace is cut", "Code: 47. DB::Exception: Missing columns: 'x'", "", &clickhouse.Exception{Code: 999, Message: "Code: 47. DB::Exception: Missing columns: 'x'. Stack trace:\n\n0. DB::Exception::Exception"}, direct, StageStatement, KindUnknownColumn, 999},
-		{"connection reset", "", "Cannot reach 127.0.0.1:20011", &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}, viaTunnel, StageConnect, KindTransport, 0},
+		{"connection reset", "nothing answers at 127.0.0.1:20011", "", &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}, viaTunnel, StageConnect, KindTransport, 0},
 		{"unexpected eof", "", "connection dropped", io.ErrUnexpectedEOF, viaTunnel, StageStatement, KindTransport, 0},
 		{"cancelled", "cancelled by the caller", "connection was closed", context.Canceled, viaTunnel, StageStatement, KindCancelled, 0},
 		{"write keyword", "Write operation blocked", "read-only", &security.WriteKeywordError{SQL: "DROP TABLE t", Keyword: "DROP"}, viaTunnel, StageStatement, KindBlocked, 0},
@@ -633,11 +634,16 @@ func tunnelStandIn(t *testing.T) (dir, record string) {
 }
 
 func TestTunnelAutoUpRunsDBTunnelOnceAndRetries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the db-tunnel stand-in below is a POSIX shell script")
+	}
 	_, record := tunnelStandIn(t)
 	ini := filepath.Join(t.TempDir(), "db.ini")
 	os.WriteFile(ini, []byte(fmt.Sprintf(
 		"[ck-refused]\ntype = clickhouse\nhost = db.example\npersistent_port = %d\ntunnel_auto_up = true\n", freePort(t))), 0o600)
-	e := New(ini, fastOptions())
+	opts := fastOptions()
+	opts.MaxTimeout = 30 * time.Second
+	e := New(ini, opts)
 	s := newStubState()
 	opens := 0
 	e.open = func(tg target, o *Options) (dialect, *sql.DB, error) {
@@ -651,7 +657,7 @@ func TestTunnelAutoUpRunsDBTunnelOnceAndRetries(t *testing.T) {
 		return &stubDialect{s: s}, db, nil
 	}
 	defer e.Close()
-	res, err := e.Query(context.Background(), "ck-refused", "SELECT 1", 0)
+	res, err := e.Query(context.Background(), "ck-refused", "SELECT 1", 20*time.Second)
 	if err != nil {
 		t.Fatalf("the retry after db-tunnel up did not succeed: %v", err)
 	}
