@@ -1,0 +1,55 @@
+name: go
+
+# Go lane (docs/adr/0006-go-rewrite-alongside-python.md): build, vet and
+# test the Go module in go/ on the same OSes as the Python matrix in
+# test.yml. The Go tool is being ported beside the Python one and is not a
+# release artifact yet, so this does NOT publish; release.yml (PyPI) is
+# unchanged.
+#
+# The two TestPythonOracle tests are skipped here: they need a Python that can
+# import the Python tool (SQL_BUDDY_PYTHON) and are run locally instead.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go/go.mod
+      # `gofmt -l` reports a CRLF file as unformatted, and the Windows runner
+      # checks the sources out with CRLF, so compare the LF-normalised text.
+      - name: gofmt
+        shell: bash
+        run: |
+          unformatted=""
+          while IFS= read -r -d "" f; do
+            if ! cmp -s <(tr -d "\r" <"$f") <(tr -d "\r" <"$f" | gofmt); then
+              unformatted="$unformatted
+            $f"
+            fi
+          done < <(find . -name "*.go" -print0)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt-clean:$unformatted"
+            exit 1
+          fi
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./... -count=1
+      - name: Entry runs
+        run: go run ./cmd/sql-buddy version
