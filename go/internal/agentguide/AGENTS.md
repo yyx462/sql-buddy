@@ -7,7 +7,7 @@ the settings, and how to check that it works.
 ## The short path
 
 ```bash
-npx sqlbuddy@latest version      # or: sql-buddy version once it is installed
+npx @yyx462/sqlbuddy@latest version      # or: sql-buddy version once it is installed
 sql-buddy init --json-stdin      # writes the settings; details below
 sql-buddy doctor --connect        # shows OK or the reason for each connection
 sql-buddy mcp print               # the block that connects an MCP client

@@ -1,7 +1,7 @@
 # Detailed setup
 
 > **This page is about the Python tool (v1).** If you installed with
-> `npm install -g sqlbuddy`, start at the [README](../README.md) instead.
+> `npm install -g @yyx462/sqlbuddy`, start at the [README](../README.md) instead.
 
 The [root `README.md`](../README.md) is the short path (clone → `init` → `mcp add`).
 This page is the deep companion: full command reference, the SSH-tunnel deep dive,

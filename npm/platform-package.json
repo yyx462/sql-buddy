@@ -1,7 +1,7 @@
 {
   "name": "__NAME__",
   "version": "__VERSION__",
-  "description": "The SQL Buddy program for __OS__ __CPU__; installed by the sqlbuddy package",
+  "description": "The SQL Buddy program for __OS__ __CPU__; installed by the @yyx462/sqlbuddy package",
   "license": "MIT",
   "repository": {
     "type": "git",
