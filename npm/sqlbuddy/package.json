@@ -1,6 +1,6 @@
 {
   "name": "@yyx462/sqlbuddy",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Read-only MySQL and ClickHouse access for AI agents, over MCP",
   "license": "MIT",
   "keywords": ["mcp", "mysql", "clickhouse", "sql", "ai-agent", "read-only"],
@@ -27,11 +27,11 @@
     "access": "public"
   },
   "optionalDependencies": {
-    "@yyx462/sqlbuddy-darwin-arm64": "2.0.0",
-    "@yyx462/sqlbuddy-darwin-x64": "2.0.0",
-    "@yyx462/sqlbuddy-linux-x64": "2.0.0",
-    "@yyx462/sqlbuddy-linux-arm64": "2.0.0",
-    "@yyx462/sqlbuddy-windows-x64": "2.0.0",
-    "@yyx462/sqlbuddy-windows-arm64": "2.0.0"
+    "@yyx462/sqlbuddy-darwin-arm64": "2.0.1",
+    "@yyx462/sqlbuddy-darwin-x64": "2.0.1",
+    "@yyx462/sqlbuddy-linux-x64": "2.0.1",
+    "@yyx462/sqlbuddy-linux-arm64": "2.0.1",
+    "@yyx462/sqlbuddy-windows-x64": "2.0.1",
+    "@yyx462/sqlbuddy-windows-arm64": "2.0.1"
   }
 }

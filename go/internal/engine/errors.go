@@ -56,7 +56,10 @@ type Error struct {
 	MaxPool    int
 	InUse      int
 	Budget     time.Duration
-	err        error
+	// note completes the hint with how to reach the Connection; failure sets
+	// it, since only it knows the tunnel's state at that moment.
+	note string
+	err  error
 }
 
 func (e *Error) Error() string {
@@ -110,6 +113,9 @@ func (e *Engine) failure(ctx context.Context, t *target, stage Stage, err error,
 	out.Message = e.redact.clean(failureMessage(kind, stage, err, e.waited(kind, stage, ctx, budget), maxOpen))
 	if kind == KindTransport && stage == StageConnect && t.port > 0 {
 		out.Message = "nothing answers at " + t.addr()
+	}
+	if stage != StageStatement && (kind == KindTimeout || kind == KindTransport) {
+		out.note = e.tunnelNote(ctx, t, kind)
 	}
 	out.Hint = hintFor(out, t)
 	return out
@@ -321,14 +327,14 @@ func hintFor(e *Error, t *target) string {
 			return "The database stopped the statement. Narrow it (a filter on the partition key, fewer columns, a LIMIT)" +
 				" or pass a larger timeout_s (at most 900)."
 		}
-		return "No answer while connecting." + t.tunnelHint()
+		return "No answer while connecting." + e.note
 	case KindCancelled:
 		return "The call was cancelled and its connection was closed."
 	case KindTransport:
 		if e.Stage == StageStatement {
 			return "The connection dropped while the statement ran; the database may still be running it. Retry once."
 		}
-		return "Cannot reach " + e.Address + "." + t.tunnelHint()
+		return "Cannot reach " + e.Address + "." + e.note
 	case KindAuth:
 		return "Database login failed; ask the user to check user/password in db.ini."
 	case KindMissingTable:

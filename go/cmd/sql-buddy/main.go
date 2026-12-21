@@ -30,7 +30,7 @@ import (
 	"github.com/yyx462/sql-buddy/go/internal/tools"
 )
 
-var Version = "2.0.0-dev"
+var Version = "2.0.1-dev"
 
 const (
 	DefaultHost = "127.0.0.1"

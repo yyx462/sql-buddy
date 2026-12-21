@@ -20,8 +20,9 @@ import (
 )
 
 type fakeDB struct {
-	cfg  *config.File
-	seen []string
+	cfg         *config.File
+	seen        []string
+	pingTimeout time.Duration
 }
 
 func (f *fakeDB) Query(ctx context.Context, connection, statement string, _ time.Duration) (*engine.Result, error) {
@@ -42,7 +43,8 @@ func (f *fakeDB) Query(ctx context.Context, connection, statement string, _ time
 	return &engine.Result{Columns: []string{"n"}, Rows: [][]any{{int64(1)}}, RowCount: 1}, nil
 }
 
-func (f *fakeDB) Ping(context.Context, string, time.Duration) (time.Duration, error) {
+func (f *fakeDB) Ping(_ context.Context, _ string, timeout time.Duration) (time.Duration, error) {
+	f.pingTimeout = timeout
 	return 12 * time.Millisecond, nil
 }
 
@@ -137,6 +139,38 @@ func TestTheEightToolsAreListedWithTheirSchemas(t *testing.T) {
 				t.Errorf("query schema lacks %s: %s", key, encoded)
 			}
 		}
+	}
+}
+
+// The health check takes timeout_s the way a query does, and its schema says so.
+func TestTheHealthCheckTakesATimeoutAndItsSchemaSaysSo(t *testing.T) {
+	session, db, _, close := connect(t)
+	defer close()
+	ctx := context.Background()
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name != "check_connection" {
+			continue
+		}
+		encoded, _ := json.Marshal(tool.InputSchema)
+		for _, key := range []string{`"connection"`, `"timeout_s"`, `15 by default, 60 at most`} {
+			if !strings.Contains(string(encoded), key) {
+				t.Errorf("check_connection schema lacks %s: %s", key, encoded)
+			}
+		}
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "check_connection", Arguments: map[string]any{"connection": "ck_one", "timeout_s": 45}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := textOf(t, res); !strings.Contains(out, `"status":"ok"`) {
+		t.Fatalf("check = %s", out)
+	}
+	if db.pingTimeout != 45*time.Second {
+		t.Fatalf("timeout_s 45 reached the engine as %s", db.pingTimeout)
 	}
 }
 

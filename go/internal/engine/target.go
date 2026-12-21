@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yyx462/sql-buddy/go/internal/config"
 )
@@ -40,15 +43,46 @@ func (t target) addr() string {
 	return net.JoinHostPort(t.host, strconv.Itoa(t.port))
 }
 
-func (t target) tunnelHint() string {
-	switch t.tunnel {
-	case tunnelOwnedByDBTunnel:
-		return " It sits behind a tunnel: run `db-tunnel status " + t.section + "`, then `db-tunnel up " +
-			t.section + "` when it is down."
-	case tunnelOwnedByPython:
-		return " This address is the Python sql-buddy's own tunnel, open only while that tool runs; a `persistent_port` with db-tunnel is the steady path."
+// tunnelNote completes the hint for a failure to reach a Connection. The
+// engine opens no tunnel; it only looks at the tunnel's local port
+// (Options.PortOpen), so the hint can tell a tunnel that is up from one that
+// is down (ADR 0007, D2). It also tells which limit ended the wait: a call's
+// own budget, which timeout_s can raise, or the fixed limit on one connect
+// attempt, which it cannot.
+func (e *Engine) tunnelNote(ctx context.Context, t *target, kind Kind) string {
+	if t.tunnel == "" {
+		return " Check that the database is up."
 	}
-	return " Check that the database is up."
+	python := ""
+	if t.tunnel == tunnelOwnedByPython {
+		python = " This address is the Python sql-buddy's own tunnel, open only while that tool runs; a `persistent_port` with db-tunnel is the steady path."
+	}
+	if !e.opts.PortOpen(t.addr()) {
+		return " The tunnel is down: nothing answers at its local port. Run `db-tunnel up " + t.section + "`, then retry." + python
+	}
+	const up = " The tunnel is up (its local port answers) but the database "
+	switch kind {
+	case KindTransport:
+		return up + "dropped the connection; check the address as seen from the jump host, then retry." + python
+	case KindTimeout:
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return up + "was slow to answer; the link is slow or the database is busy. Retry, or pass a larger timeout_s." + python
+		}
+		return up + "did not answer within " + secondsString(e.opts.DialTimeout) +
+			" s, the limit on one connect attempt; the link is slow or congested. Retry." + python
+	}
+	return ""
+}
+
+// localPortOpen reports whether something accepts a TCP connection at addr
+// right now. It sends nothing and closes at once.
+func localPortOpen(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 func (e *Engine) resolve(cfg *config.File, name string) (target, []string, error) {

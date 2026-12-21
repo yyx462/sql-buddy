@@ -25,7 +25,7 @@ const Instructions = "Read-only access to MySQL and ClickHouse for AI agents. " 
 
 var descriptions = map[string]string{
 	"query":                 "Run one read-only SQL statement. Returns compact JSON: columns, rows, row_count, elapsed_ms. LIMIT is added when missing (10 rows, 2000 at most).",
-	"check_connection":      "Check that a connection answers. Returns status ok with latency_ms, or the error with its kind and hint. Use it when a call fails with kind transport or timeout.",
+	"check_connection":      "Check that a connection answers, waiting up to timeout_s (15 s by default, 60 s at most). Returns status ok with latency_ms, or the error with its kind and hint; for a connection behind a tunnel the hint says whether the tunnel is up or down. Use it when a call fails with kind transport or timeout.",
 	"get_table_definition":  "Columns (name, type, comment) and the keys of one table: engine, partition, order_by, primary_key. Cached for 3 days; include_ddl adds the CREATE statement.",
 	"get_info":              "Size of one table without scanning it. ClickHouse: row_count, bytes_on_disk, partitions. MySQL: row_estimate and the indexes.",
 	"list_tables_tool":      "Table names of one database, newest names capped at 2000. Pass like (for example '%order%') to filter on the server.",
@@ -41,7 +41,8 @@ type queryInput struct {
 }
 
 type connectionInput struct {
-	Connection string `json:"connection,omitempty" jsonschema:"Connection name; omit for the default."`
+	Connection string   `json:"connection,omitempty" jsonschema:"Connection name; omit for the default."`
+	TimeoutS   *float64 `json:"timeout_s,omitempty" jsonschema:"Seconds this check may take: 15 by default, 60 at most."`
 }
 
 type definitionInput struct {
@@ -84,7 +85,7 @@ func New(t *tools.Server, version string, logger *slog.Logger) *mcp.Server {
 		return t.Query(ctx, in.SQL, in.Connection, seconds(in.TimeoutS))
 	})
 	add(server, logger, "check_connection", func(ctx context.Context, in connectionInput) string {
-		return t.CheckConnection(ctx, in.Connection)
+		return t.CheckConnection(ctx, in.Connection, seconds(in.TimeoutS))
 	})
 	add(server, logger, "get_table_definition", func(ctx context.Context, in definitionInput) string {
 		return t.GetTableDefinition(ctx, in.TableName, in.Connection, in.ForceRefresh, in.IncludeDDL)

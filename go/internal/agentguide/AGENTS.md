@@ -97,7 +97,7 @@ sql-buddy doctor --connect
 | `ok in 40ms` | the connection works | go on |
 | `FAIL … [transport]` | nothing answers at that address | is the tunnel running? are host and port right? |
 | `FAIL … [auth]` | the user or the password is wrong | ask the person to check them |
-| `FAIL … [timeout]` | the database did not answer in time | the network or the database is slow; retry |
+| `FAIL … [timeout]` | the database did not answer within 15 s | read the line: if the tunnel is down, open it with `db-tunnel up NAME`; if the tunnel is up, the link or the database is slow: retry |
 | `tunnel: db-tunnel is not on PATH` | there is no tunnel tool installed | fine when the database is reachable directly |
 
 ## Connect yourself

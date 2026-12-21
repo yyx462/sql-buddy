@@ -102,7 +102,10 @@ func (f *fakeDB) Query(_ context.Context, connection, statement string, timeout 
 	return result([]string{"n"}, []any{int64(1)})
 }
 
-func (f *fakeDB) Ping(_ context.Context, connection string, _ time.Duration) (time.Duration, error) {
+func (f *fakeDB) Ping(_ context.Context, connection string, timeout time.Duration) (time.Duration, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, call{Connection: connection, SQL: "SELECT 1", Timeout: timeout})
+	f.mu.Unlock()
 	if err := f.pingErr[connection]; err != nil {
 		return 0, err
 	}
@@ -232,17 +235,42 @@ func TestTheLogNeverKeepsASecret(t *testing.T) {
 	}
 }
 
+// Measured 2026-12-21: a cold handshake on a slow tunnel took up to 7.7 s, so
+// the check's old 5 s called a live database down.
+func TestTheCheckWaitsFifteenSecondsUnlessTheCallerAsksForMore(t *testing.T) {
+	db := newFake(t)
+	s := newServer(t, db)
+	for _, tc := range []struct {
+		seconds float64
+		want    time.Duration
+	}{
+		{0, PingTimeout},
+		{-1, PingTimeout},
+		{30, 30 * time.Second},
+		{600, MaxPingTimeout}, // a check that can wait as long as a query is no check
+	} {
+		db.reset()
+		decode(t, s.CheckConnection(context.Background(), "ck-one", tc.seconds))
+		if got := db.calls[len(db.calls)-1].Timeout; got != tc.want {
+			t.Fatalf("timeout_s %v gave the engine %s, want %s", tc.seconds, got, tc.want)
+		}
+	}
+	if PingTimeout != 15*time.Second {
+		t.Fatalf("PingTimeout = %s, want 15 s", PingTimeout)
+	}
+}
+
 func TestCheckConnectionAndExplain(t *testing.T) {
 	db := newFake(t, route{key: "EXPLAIN", respond: func(string) (*engine.Result, error) {
 		return result([]string{"explain"}, []any{"ExpressionTransform"}, []any{"ReadFromMergeTree"})
 	}})
 	s := newServer(t, db)
-	ok := decode(t, s.CheckConnection(context.Background(), "ck-one"))
+	ok := decode(t, s.CheckConnection(context.Background(), "ck-one", 0))
 	if ok["status"] != "ok" || ok["latency_ms"] != float64(12) || ok["connection"] != "ck-one" {
 		t.Fatalf("check = %v", ok)
 	}
 	db.pingErr["db-two"] = errOf(engine.KindTransport, "Cannot reach 127.0.0.1:20011.", "db-tunnel up db-two")
-	bad := decode(t, s.CheckConnection(context.Background(), "db-two"))
+	bad := decode(t, s.CheckConnection(context.Background(), "db-two", 0))
 	if bad["status"] != "error" || bad["kind"] != "transport" || bad["hint"] != "db-tunnel up db-two" {
 		t.Fatalf("check = %v", bad)
 	}
@@ -521,7 +549,7 @@ func TestTheReportSummarisesTheLogAndOldDaysArePruned(t *testing.T) {
 	s := New(newFake(t), dir, nil)
 	s.Query(context.Background(), "SELECT 1", "ck-one", 0)
 	s.Query(context.Background(), "SELECT 2", "ck-one", 0)
-	s.CheckConnection(context.Background(), "db-two")
+	s.CheckConnection(context.Background(), "db-two", 0)
 	rows, err := ReadLog(dir, old)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("rows = %d, %v", len(rows), err)
