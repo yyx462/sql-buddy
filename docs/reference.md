@@ -1,7 +1,7 @@
 # Reference: tools, configuration, troubleshooting, security
 
 > **This page is about the Python tool (v1).** If you installed with
-> `npm install -g sqlbuddy`, start at the [README](../README.md) instead.
+> `npm install -g @yyx462/sqlbuddy`, start at the [README](../README.md) instead.
 
 The [root `README.md`](../README.md) covers install → configure → run. This page
 is the long-form reference: the MCP tools, environment configuration, a

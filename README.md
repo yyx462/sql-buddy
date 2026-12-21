@@ -1,6 +1,6 @@
 # SQL Buddy
 
-[![npm](https://img.shields.io/npm/v/sqlbuddy)](https://www.npmjs.com/package/sqlbuddy)
+[![npm](https://img.shields.io/npm/v/@yyx462/sqlbuddy)](https://www.npmjs.com/package/@yyx462/sqlbuddy)
 [![PyPI](https://img.shields.io/pypi/v/sqlbuddy-nwi)](https://pypi.org/project/sqlbuddy-nwi/)
 
 **Read-only database access for AI agents.** SQL Buddy is a small program on
@@ -18,7 +18,7 @@ It can never change your data.
 ## Install
 
 ```bash
-npm install -g sqlbuddy
+npm install -g @yyx462/sqlbuddy
 ```
 
 This gives you the `sql-buddy` command: one ready-made program for your

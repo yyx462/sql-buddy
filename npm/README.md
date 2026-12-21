@@ -1,9 +1,9 @@
-# sqlbuddy
+# @yyx462/sqlbuddy
 
 Read-only access to MySQL and ClickHouse for AI agents, over MCP.
 
 ```bash
-npm install -g sqlbuddy
+npm install -g @yyx462/sqlbuddy
 sql-buddy init              # answer a few questions
 sql-buddy doctor --connect  # shows OK for each database
 sql-buddy mcp print         # the block that connects your agent

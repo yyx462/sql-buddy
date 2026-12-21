@@ -40,6 +40,6 @@ Out of scope:
 
 ## Response
 
-Acknowledgement within a few days. Fixes ship as a patch release on PyPI
-(`sqlbuddy-nwi`) and a fresh tag on GitHub. Coordinated disclosure once the
-fix is published.
+Acknowledgement within a few days. Fixes ship as a patch release on npm
+(`@yyx462/sqlbuddy`) or PyPI (`sqlbuddy-nwi`) and a fresh tag on GitHub.
+Coordinated disclosure once the fix is published.

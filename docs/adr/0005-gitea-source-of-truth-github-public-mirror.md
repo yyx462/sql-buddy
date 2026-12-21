@@ -45,7 +45,11 @@ of both hosts and the sync mechanism, so nobody has to re-derive it.
    force-pushed. New commits must keep to `CONTRIBUTING.md`'s placeholder
    table. The Go tool (ADR 0006, ADR 0007) releases from the same tags: a tag
    whose version matches `npm/sqlbuddy/package.json` publishes the binaries and
-   the npm packages; a tag matching `pyproject.toml` publishes to PyPI.
+   the npm packages; a tag matching `pyproject.toml` publishes to PyPI. The npm
+   name is `@yyx462/sqlbuddy` (command `sql-buddy`) with one
+   `@yyx462/sqlbuddy-<os>-<arch>` package per platform: npm refused the
+   unscoped `sqlbuddy` as too similar to the existing `sql-buddy` package, and
+   a scoped name cannot be refused for similarity.
 3. **Release flow** (unchanged from ADR 0003): bump `_version.py` on Gitea
    master → tag `vX.Y.Z` → `git push --tags` (fan-out delivers the tag to
    GitHub) → `release.yml` publishes to PyPI as `sqlbuddy-nwi` via Trusted
