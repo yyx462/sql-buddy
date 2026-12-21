@@ -114,6 +114,16 @@ Chosen by the owner over 45/300 and 30/120.
   tool's hint. The host's Code Mode calls ran past 1,000 s, so the hint
   arrives there; a host timeout above 60 s, or a lower default, removes the
   race.
+- **2026-12-21, measured on a slow tunnel:** a cold MySQL handshake took
+  0.7–7.7 s and the ClickHouse hello 2.9 s, so the health check's 5 s
+  reported a live database as down, and its hint pointed at a tunnel that
+  was up. `check_connection` and `doctor --connect` now wait 15 s
+  (`timeout_s`, at most 60: a check that can wait as long as a query is no
+  check), and for a Connection behind a tunnel the hint tells a tunnel that
+  is up (its local port accepts a connection) from one that is down, and
+  whether the wait ended at the call's budget (`timeout_s` helps) or at the
+  limit on one connect attempt (it does not). The engine still opens
+  nothing: it looks at the port and closes at once.
 
 ### D3 — A pool per Connection: 8 lines kept, 32 at most
 

@@ -41,9 +41,13 @@ type Options struct {
 	DefaultMaxPool   int
 	IdleLineLifetime time.Duration
 	DialTimeout      time.Duration
-	MaxRows          int
-	MaxBytes         int
-	Logger           *slog.Logger
+	// PortOpen tells whether a tunnel's local port accepts a connection; it
+	// is how a failure's hint tells a tunnel that is up from one that is down.
+	// Tests replace it, so no hint depends on what runs on the machine.
+	PortOpen func(addr string) bool
+	MaxRows  int
+	MaxBytes int
+	Logger   *slog.Logger
 }
 
 func (o Options) withDefaults() Options {
@@ -82,6 +86,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.PortOpen == nil {
+		o.PortOpen = localPortOpen
 	}
 	return o
 }
@@ -195,9 +202,18 @@ func (e *Engine) Query(ctx context.Context, connection, statement string, timeou
 	return res, nil
 }
 
+// Ping is the health check: one `SELECT 1` under its own budget. When that
+// statement runs out of time, the hint must not repeat a query's advice, since
+// there is nothing to narrow in `SELECT 1`.
 func (e *Engine) Ping(ctx context.Context, connection string, timeout time.Duration) (time.Duration, error) {
 	start := time.Now()
 	_, err := e.Query(ctx, connection, "SELECT 1", timeout)
+	var fail *Error
+	if errors.As(err, &fail) && fail.Kind == KindTimeout && fail.Stage == StageStatement {
+		check := *fail
+		check.Hint = "The database took the connection but was slow on SELECT 1: the link is slow or the database is busy. Retry, or pass a larger timeout_s."
+		return time.Since(start), &check
+	}
 	return time.Since(start), err
 }
 

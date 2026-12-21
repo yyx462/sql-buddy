@@ -22,13 +22,17 @@ import (
 )
 
 const (
-	DefaultLimit         = 10
-	MaxLimit             = 2000
-	MaxTableNames        = 2000
-	CacheTTL             = 3 * 24 * time.Hour
-	MetadataTimeout      = 15 * time.Second
-	FindTimeout          = 5 * time.Second
-	PingTimeout          = 5 * time.Second
+	DefaultLimit    = 10
+	MaxLimit        = 2000
+	MaxTableNames   = 2000
+	CacheTTL        = 3 * 24 * time.Hour
+	MetadataTimeout = 15 * time.Second
+	FindTimeout     = 5 * time.Second
+	// PingTimeout is what a health check may take (check_connection,
+	// doctor --connect). Measured 2026-12-21 on a slow tunnel: a cold MySQL
+	// handshake took 0.7–7.7 s, so the earlier 5 s called a live database down.
+	PingTimeout          = 15 * time.Second
+	MaxPingTimeout       = 60 * time.Second
 	LogRetentionDays     = 30
 	DefaultConnectionEnv = "SQL_BUDDY_DEFAULT_CONNECTION"
 	FallbackDefaultName  = "ck"
@@ -102,6 +106,15 @@ func DurationOf(seconds float64) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
+// pingBudget is what a health check may take: PingTimeout, or the caller's
+// timeout_s when it is set, and never more than MaxPingTimeout.
+func pingBudget(seconds float64) time.Duration {
+	if d := DurationOf(seconds); d > 0 {
+		return min(d, MaxPingTimeout)
+	}
+	return PingTimeout
+}
+
 func applyLimit(sql string) (string, int) {
 	trimmed := strings.ToUpper(strings.TrimSpace(sql))
 	if !strings.HasPrefix(trimmed, "SELECT") && !strings.HasPrefix(trimmed, "WITH") {
@@ -139,10 +152,13 @@ func (s *Server) Query(ctx context.Context, sql, connection string, timeoutSecon
 	}{Result: *res, AutoLimit: autoLimit})
 }
 
-func (s *Server) CheckConnection(ctx context.Context, connection string) string {
+// CheckConnection is the health check. timeoutSeconds is the caller's
+// timeout_s: zero means the default, and no check waits longer than
+// MaxPingTimeout.
+func (s *Server) CheckConnection(ctx context.Context, connection string, timeoutSeconds float64) string {
 	connection = s.name(connection)
 	start := s.now()
-	latency, err := s.db.Ping(ctx, connection, PingTimeout)
+	latency, err := s.db.Ping(ctx, connection, pingBudget(timeoutSeconds))
 	if err != nil {
 		body := s.failureBody(connection, start, err)
 		body.Status = StatusError

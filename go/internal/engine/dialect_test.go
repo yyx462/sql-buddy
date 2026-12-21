@@ -126,11 +126,49 @@ func TestARefusedTunnelPortIsATransportErrorNamingTheTunnelCommand(t *testing.T)
 		if fail.Message != fmt.Sprintf("nothing answers at 127.0.0.1:%d", port) {
 			t.Fatalf("%s: message = %q, address = %q", conn, fail.Message, fail.Address)
 		}
-		if !strings.Contains(fail.Hint, "db-tunnel status "+conn) || !strings.Contains(fail.Hint, "db-tunnel up "+conn) {
+		if !strings.Contains(fail.Hint, "tunnel is down") || !strings.Contains(fail.Hint, "db-tunnel up "+conn) || strings.Contains(fail.Hint, "is up") {
 			t.Fatalf("%s: hint = %q", conn, fail.Hint)
 		}
 		if elapsed > 2*time.Second {
 			t.Fatalf("%s returned after %s", conn, elapsed)
 		}
+	}
+}
+
+// A tunnel whose far end never speaks: the local port answers, so the hint must
+// say the tunnel is up and the database slow, not send the agent to db-tunnel.
+func TestATunnelThatIsUpButSlowSaysSo(t *testing.T) {
+	port := neverAnswers(t)
+	ini := fmt.Sprintf("[ck-slow]\ntype = clickhouse\npersistent_port = %d\nuser = reader\npassword = stub-password-1\n\n"+
+		"[db-slow]\ntype = mysql\npersistent_port = %d\nuser = reader\npassword = stub-password-1\n", port, port)
+	opts := fastOptions()
+	opts.DialTimeout = 1500 * time.Millisecond
+	e := realEngine(t, ini, opts)
+	for _, conn := range []string{"ck-slow", "db-slow"} {
+		_, err := e.Query(context.Background(), conn, "SELECT 1", 300*time.Millisecond)
+		var fail *Error
+		if !errors.As(err, &fail) || fail.Kind != KindTimeout || fail.Stage != StageConnect {
+			t.Fatalf("%s: got %v, want a timeout while connecting", conn, err)
+		}
+		if !strings.Contains(fail.Hint, "tunnel is up") || !strings.Contains(fail.Hint, "slow") || strings.Contains(fail.Hint, "db-tunnel up") {
+			t.Fatalf("%s: hint = %q", conn, fail.Hint)
+		}
+	}
+}
+
+// The health check's one statement is SELECT 1: when it runs out of time, the
+// hint must advise a retry, not a narrower statement.
+func TestAPingThatRunsOutOfTimeAdvisesARetry(t *testing.T) {
+	e, s, _ := newStubEngine(t, stubINI, fastOptions())
+	s.mu.Lock()
+	s.hang = true
+	s.mu.Unlock()
+	_, err := e.Ping(context.Background(), "ck-one", 300*time.Millisecond)
+	var fail *Error
+	if !errors.As(err, &fail) || fail.Kind != KindTimeout || fail.Stage != StageStatement {
+		t.Fatalf("got %v, want a statement timeout", err)
+	}
+	if !strings.Contains(fail.Hint, "Retry") || !strings.Contains(fail.Hint, "timeout_s") || strings.Contains(fail.Hint, "Narrow") {
+		t.Fatalf("hint = %q", fail.Hint)
 	}
 }

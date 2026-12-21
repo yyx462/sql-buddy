@@ -242,7 +242,8 @@ func TestAServerErrorKeepsItsMessageCodeAndHint(t *testing.T) {
 }
 
 func TestFailureKindsAndHints(t *testing.T) {
-	e := New(filepath.Join(t.TempDir(), "db.ini"), Options{})
+	down := Options{PortOpen: func(string) bool { return false }}
+	e := New(filepath.Join(t.TempDir(), "db.ini"), down)
 	viaTunnel := &target{name: "shop", section: "shop", kind: config.TypeMySQL, host: "127.0.0.1", port: 20011, tunnel: tunnelOwnedByDBTunnel}
 	direct := &target{name: "shop", section: "shop", kind: config.TypeClickHouse, host: "db.example", port: 9000}
 	refused := &net.OpError{Op: "dial", Err: errors.New("connect: connection refused")}
@@ -291,8 +292,27 @@ func TestFailureKindsAndHints(t *testing.T) {
 		t.Fatalf("pool busy: kind = %s, message = %q", busy.Kind, busy.Message)
 	}
 	refuseErr := e.failure(context.Background(), viaTunnel, StageConnect, refused, time.Second, 0, 32)
-	if refuseErr.Kind != KindTransport || !strings.Contains(refuseErr.Hint, "db-tunnel up shop") {
+	if refuseErr.Kind != KindTransport || !strings.Contains(refuseErr.Hint, "tunnel is down") || !strings.Contains(refuseErr.Hint, "db-tunnel up shop") {
 		t.Fatalf("refused: kind = %s, hint = %q", refuseErr.Kind, refuseErr.Hint)
+	}
+	up := New(filepath.Join(t.TempDir(), "db.ini"), Options{PortOpen: func(string) bool { return true }})
+	if hint := up.failure(context.Background(), viaTunnel, StageConnect, refused, time.Second, 0, 32).Hint; !strings.Contains(hint, "tunnel is up") || !strings.Contains(hint, "dropped the connection") {
+		t.Fatalf("a tunnel that is up, connection refused: hint = %q", hint)
+	}
+	// The connect limit ended this wait, so a larger timeout_s would not have helped.
+	limited := up.failure(context.Background(), viaTunnel, StageConnect, context.DeadlineExceeded, 15*time.Second, 0, 32).Hint
+	if !strings.Contains(limited, "tunnel is up") || !strings.Contains(limited, "within 10 s") || strings.Contains(limited, "timeout_s") {
+		t.Fatalf("a tunnel that is up, the connect limit ended the wait: hint = %q", limited)
+	}
+	// The call's own budget ended this one, so a larger timeout_s helps.
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	spent := up.failure(expired, viaTunnel, StageConnect, context.DeadlineExceeded, 15*time.Second, 0, 32).Hint
+	if !strings.Contains(spent, "tunnel is up") || !strings.Contains(spent, "slow") || !strings.Contains(spent, "timeout_s") {
+		t.Fatalf("a tunnel that is up, the budget ended the wait: hint = %q", spent)
+	}
+	if hint := up.failure(context.Background(), direct, StageConnect, context.DeadlineExceeded, time.Second, 0, 32).Hint; strings.Contains(hint, "tunnel") {
+		t.Fatalf("a direct address must not speak of a tunnel: %q", hint)
 	}
 	missing := e.newFailure(&target{name: "ck_prod"}, KindUnknownConnection, "No section [ck-prod] in config", "a hint")
 	if missing.Error() != "ck_prod: No section [ck-prod] in config" {

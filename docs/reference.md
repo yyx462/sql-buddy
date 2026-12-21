@@ -20,7 +20,7 @@ troubleshooting matrix, and the full security model. For step-by-step setup see
 | `get_info(table_name, connection)` | Get row count, indexes (MySQL) / partitions (ClickHouse). Cached 3 days. |
 | `list_tables(connection, database?, like?)` | List tables; always pass `like` to search server-side (fast). |
 | `list_connections()` | Discover available connections from `db.ini`. |
-| `check_connection(connection)` | **Ping one connection** (`SELECT 1` round-trip). Returns `{status:'ok', latency_ms}` or `{status:'error', error, hint}`. A dead tunnel answers with an error inside `handshake_timeout` - it never hangs. |
+| `check_connection(connection, timeout_s)` | **Ping one connection** (`SELECT 1` round-trip) with a 15 s budget - `timeout_s` raises it, 60 s at most. Returns `{status:'ok', latency_ms}` or `{status:'error', error, hint}`. For a Connection behind a tunnel the hint says whether the tunnel is up or down: a closed local port answers at once, a far end that never speaks inside the budget. |
 | `get_history(connection, table_name?)` | Past query execution history, optionally filtered by table. |
 | `explain(sql, connection)` | Run `EXPLAIN`; returns plan + cost estimates. |
 

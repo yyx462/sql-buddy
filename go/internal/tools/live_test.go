@@ -32,7 +32,7 @@ func TestToolsLiveGate(t *testing.T) {
 			if !found {
 				t.Fatalf("%s is not listed: %v", name, connections)
 			}
-			if out := decode(t, s.CheckConnection(context.Background(), name)); out["status"] != "ok" {
+			if out := decode(t, s.CheckConnection(context.Background(), name, 0)); out["status"] != "ok" {
 				t.Fatalf("check = %v", out)
 			}
 			found2 := decode(t, s.FindTable(context.Background(), "t", 50))
